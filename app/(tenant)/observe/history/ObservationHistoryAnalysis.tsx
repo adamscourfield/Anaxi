@@ -105,8 +105,9 @@ function ChartTooltip({ state }: { state: TooltipState }) {
 const TIMELINE_PAD = { L: 36, R: 8, T: 12, B: 28, W: 640, H: 160 };
 
 /** Primary ink for observation intelligence charts (ledger / monochrome mock). */
-const OBS_CHART_INK = "#ff6a52";
-const OBS_CHART_INK_SOFT = "#ff6a52";
+// Charts in ink, like the rest of the app; coral is kept for the page title dot.
+const OBS_CHART_INK = "#1c1c1e";
+const OBS_CHART_INK_SOFT = "#3a3a3c";
 /** Bar fill: deep slate → softer slate (horizontal emphasis without violet chrome). */
 const ROLE_BAR_GRADIENT = `linear-gradient(90deg, ${OBS_CHART_INK} 0%, ${OBS_CHART_INK_SOFT} 100%)`;
 
@@ -947,7 +948,7 @@ export function ObservationHistoryAnalysis({
                             cx={p.x}
                             cy={p.y}
                             r={active ? 5 : 3}
-                            fill={active ? "#ff6a52" : OBS_CHART_INK}
+                            fill={OBS_CHART_INK}
                             stroke="#FFFFFF"
                             strokeWidth={1.5}
                             opacity={dim ? 0.45 : p.count === 0 && !active ? 0 : 1}

@@ -114,6 +114,18 @@ export default async function ObservationDetailPage({
   const strong = ordered.filter((d) => ["CONSISTENT", "STRONG"].includes(recorded.get(d.key)?.valueKey ?? ""));
   const develop = ordered.filter((d) => ["LIMITED", "SOME"].includes(recorded.get(d.key)?.valueKey ?? ""));
   const unseen = ordered.filter((d) => recorded.get(d.key)?.notObserved);
+  const valueOf = (d: SignalDefinition) => recorded.get(d.key)?.valueKey ?? "";
+  // Read in the order a follow-up conversation needs: what to develop, then what was
+  // strong, then the rest. Within each group, the order the signals were asked.
+  const groups = [
+    { id: "signals-develop", title: "To develop", defs: develop },
+    { id: "signals-strong", title: "Strong", defs: ordered.filter((d) => valueOf(d) === "STRONG") },
+    { id: "signals-consistent", title: "Consistent", defs: ordered.filter((d) => valueOf(d) === "CONSISTENT") },
+    { id: "signals-unseen", title: "Not seen", defs: unseen },
+  ].filter((g) => g.defs.length > 0);
+  const groupedKeys = new Set(groups.flatMap((g) => g.defs.map((d) => d.key)));
+  const other = ordered.filter((d) => !groupedKeys.has(d.key));
+  if (other.length) groups.push({ id: "signals-other", title: "Other", defs: other });
 
   const teacherName: string = observation.observedTeacher?.fullName ?? "Unknown member of staff";
   const observerName: string = observation.observer?.fullName ?? "Unknown";
@@ -139,6 +151,7 @@ export default async function ObservationDetailPage({
       <PageHeader
         title={isOwn ? "Your observation" : teacherName}
         subtitle={`${dateLabel}. Observed by ${observation.observerId === user.id ? "you" : observerName}.`}
+        eyebrowClassName="mb-2"
         eyebrow={<Breadcrumb items={[{ label: "Observations", href: backHref }, { label: isOwn ? "Your observation" : teacherName }]} />}
         actions={<PrintExportButtons />}
       />
@@ -147,16 +160,31 @@ export default async function ObservationDetailPage({
         <div className="min-w-0 space-y-6">
           {ordered.length ? (
             <section className={`${styles.card} grid grid-cols-3 overflow-hidden`} aria-label="Summary">
-              {[
-                ["Consistent or strong", strong.length],
-                ["To develop", develop.length],
-                ["Not seen", unseen.length],
-              ].map(([label, n], i) => (
-                <div key={label} className={`min-w-0 px-4 py-4 sm:px-5 ${i ? "border-l border-[#e5e5e6]" : ""}`}>
-                  <p className="text-[24px] font-semibold tracking-[-0.03em] tabular-nums">{n}</p>
-                  <p className="mt-0.5 text-[12px] leading-snug text-[#6e6e73]">{label}</p>
-                </div>
-              ))}
+              {([
+                ["Consistent or strong", strong.length, strong.some((d) => valueOf(d) === "STRONG") ? "signals-strong" : "signals-consistent"],
+                ["To develop", develop.length, "signals-develop"],
+                ["Not seen", unseen.length, "signals-unseen"],
+              ] as [string, number, string][]).map(([label, n, target], i) => {
+                const body = (
+                  <>
+                    <p className="text-[24px] font-semibold tracking-[-0.03em] tabular-nums">{n}</p>
+                    <p className="mt-0.5 text-[12px] leading-snug text-[#6e6e73]">{label}</p>
+                  </>
+                );
+                const cls = `block min-w-0 px-4 py-4 sm:px-5 ${i ? "border-l border-[#e5e5e6]" : ""}`;
+                return n > 0
+                  ? <a key={label} href={`#${target}`} className={`${cls} transition-colors hover:bg-[#fafafa] print:pointer-events-none`}>{body}</a>
+                  : <div key={label} className={cls}>{body}</div>;
+              })}
+            </section>
+          ) : null}
+
+          {observation.contextNote ? (
+            <section className={`${styles.card} p-5 sm:p-6`} aria-labelledby="obs-notes">
+              <h2 id="obs-notes" className="text-[15px] font-semibold">
+                {observation.observerId === user.id ? "Your notes" : `Notes from ${observerName.split(" ")[0]}`}
+              </h2>
+              <blockquote className={`${styles.note} ${styles.noteQuote} mt-3`}>{observation.contextNote}</blockquote>
             </section>
           ) : null}
 
@@ -166,46 +194,46 @@ export default async function ObservationDetailPage({
             </h2>
             {ordered.length ? (
               <div className={`${styles.rows} border-t border-[#f0f0f1]`}>
-                {ordered.map((def) => {
-                  const st = recorded.get(def.key)!;
-                  const scale = st.valueKey ? def.scale.find((s) => s.key === st.valueKey) : null;
-                  const guidance = st.valueKey ? def.scaleGuidance[st.valueKey as keyof typeof def.scaleGuidance] : null;
-                  return (
-                    <div key={def.key} className={`${styles.row} items-start`}>
-                      <div className={styles.rowName}>
-                        <p className="font-medium">{name(def)}</p>
-                        {guidance ? <p className="mt-0.5 text-[13px] leading-relaxed text-[#6e6e73]">{guidance}</p> : null}
-                      </div>
-                      <span
-                        className={`${styles.rowValue} flex items-center gap-2.5 pt-0.5`}
-                        data-muted={!scale ? "" : undefined}
-                      >
-                        {scale ? (
-                          <>
-                            <SignalMeter valueKey={st.valueKey} />
-                            <span className="truncate" title={scale.label}>{shortScaleLabel(st?.valueKey)}</span>
-                          </>
-                        ) : (
-                          "Not seen"
-                        )}
-                      </span>
-                    </div>
-                  );
-                })}
+                {groups.map((group) => (
+                  <div key={group.id} id={group.id} className="scroll-mt-24" role="group" aria-labelledby={`${group.id}-title`}>
+                    <h3 id={`${group.id}-title`} className={styles.groupTitle}>
+                      {group.title}
+                      <span>{group.defs.length}</span>
+                    </h3>
+                    {group.defs.map((def) => {
+                      const st = recorded.get(def.key)!;
+                      const scale = st.valueKey ? def.scale.find((s) => s.key === st.valueKey) : null;
+                      const guidance = st.valueKey ? def.scaleGuidance[st.valueKey as keyof typeof def.scaleGuidance] : null;
+                      return (
+                        <div key={def.key} className={`${styles.row} ${styles.signalRow}`}>
+                          <div className={styles.rowName}>
+                            <p className="font-medium">{name(def)}</p>
+                            {guidance ? <p className="mt-1 text-[13px] leading-relaxed text-[#6e6e73]">{guidance}</p> : null}
+                          </div>
+                          <span
+                            className={`${styles.rowValue} flex items-center gap-2.5`}
+                            data-muted={!scale ? "" : undefined}
+                          >
+                            {scale ? (
+                              <>
+                                <SignalMeter valueKey={st.valueKey} />
+                                <span className="truncate" title={scale.label}>{shortScaleLabel(st?.valueKey)}</span>
+                              </>
+                            ) : (
+                              "Not seen"
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             ) : (
               <p className="border-t border-[#f0f0f1] px-5 py-6 text-[14px] text-[#6e6e73]">No signals were recorded.</p>
             )}
           </section>
 
-          {observation.contextNote ? (
-            <section className={`${styles.card} p-5`} aria-labelledby="obs-notes">
-              <h2 id="obs-notes" className="text-[15px] font-semibold">
-                Notes from {observerName.split(" ")[0]}
-              </h2>
-              <p className={`${styles.note} mt-3`}>{observation.contextNote}</p>
-            </section>
-          ) : null}
         </div>
 
         <aside className="order-first min-w-0 space-y-4 lg:order-none">

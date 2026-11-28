@@ -30,7 +30,7 @@ import { SignalDotsClient } from "./SignalDotsClient";
 import { ClickableRow } from "./ClickableRow";
 import { TablePagination } from "@/components/ui/table-pagination";
 
-/* ── Pedagogical signal squares (ledger mock: mostly blue, warn / critical accents) ─ */
+/* Signal squares: ink strong, grey consistent, amber some, red limited (as on an observation). */
 const SIGNAL_DOT_COLOR: Record<string, string> = {
   STRONG:     "bg-[var(--obs-signal-blue-strong)]",
   CONSISTENT: "bg-[var(--obs-signal-blue)]",

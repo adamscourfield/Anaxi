@@ -34,6 +34,7 @@
 .meter i { display: block; height: 6px; border-radius: 3px; background: #ececee; }
 .meter i[data-on] { background: #1c1c1e; }
 .meter[data-tone="low"] i[data-on] { background: #b45309; }
+.meter[data-tone="limited"] i[data-on] { background: #b42318; }
 
 /* Signal rows on the review and observation pages. */
 .rows { overflow: hidden; }
@@ -54,6 +55,15 @@ button.row:focus-visible { outline: 2px solid rgba(28,28,30,.35); outline-offset
 .fact dd { min-width: 0; text-align: right; font-weight: 500; color: #1c1c1e; overflow-wrap: anywhere; }
 
 .note { white-space: pre-wrap; font-size: 15px; line-height: 1.65; color: #1c1c1e; }
+.noteQuote { margin: 0; padding-left: 14px; border-left: 2px solid #1c1c1e; max-width: 68ch; }
+
+/* Observation detail: signals grouped by outcome, a quiet label above each group. */
+.groupTitle { display: flex; align-items: baseline; gap: 8px; padding: 14px 20px 8px; border-bottom: 1px solid #f0f0f1; background: #fafafa; font-size: 12px; font-weight: 600; color: #3a3a3c; }
+.groupTitle span { font-weight: 500; color: #8e8e93; font-variant-numeric: tabular-nums; }
+* + div > .groupTitle { border-top: 1px solid #f0f0f1; }
+.signalRow { align-items: flex-start; padding-top: 14px; padding-bottom: 14px; }
+.signalRow .rowValue { padding-top: 2px; }
+.signalRow:last-child { border-bottom: 0; }
 .error { border: 1px solid var(--pill-error-ring); border-radius: 10px; background: var(--pill-error-bg); padding: 10px 14px; font-size: 13px; color: var(--pill-error-text); }
 
 .footer { display: flex; flex-direction: column-reverse; gap: 10px; }
@@ -62,6 +72,8 @@ button.row:focus-visible { outline: 2px solid rgba(28,28,30,.35); outline-offset
 }
 @media (max-width: 640px) {
   .row { padding: 12px 16px; gap: 10px; }
+  .signalRow { flex-direction: column; gap: 8px; }
+  .groupTitle { padding: 12px 16px 7px; }
   .rowValue { width: auto; }
   .fact { padding: 10px 16px; }
 }

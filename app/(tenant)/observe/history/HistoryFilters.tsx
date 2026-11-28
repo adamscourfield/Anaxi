@@ -118,25 +118,25 @@ export function HistoryFilters({
         {showTeacherFilters && (
           <>
             <label className="obs-history-filter-field">
-              <span className="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-muted">Teacher</span>
+              <span className="text-[12px] font-medium text-muted">Teacher</span>
               <select aria-label="Teacher" name="teacherId" defaultValue={defaults.teacherId} onChange={(event) => updateFilters(event.currentTarget.form!)} className="obs-history-select"><option value="">All teachers</option>{teachers.map((t) => <option key={t.id} value={t.id}>{t.fullName}</option>)}</select>
             </label>
             <label className="obs-history-filter-field">
-              <span className="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-muted">Observer</span>
+              <span className="text-[12px] font-medium text-muted">Observer</span>
               <select aria-label="Observer" name="observerId" defaultValue={defaults.observerId} onChange={(event) => updateFilters(event.currentTarget.form!)} className="obs-history-select"><option value="">All observers</option>{observers.map((o) => <option key={o.id} value={o.id}>{o.fullName}</option>)}</select>
             </label>
           </>
         )}
         <label className="obs-history-filter-field">
-          <span className="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-muted">Subject</span>
+          <span className="text-[12px] font-medium text-muted">Subject</span>
           <select aria-label="Subject" name="subject" defaultValue={defaults.subject} onChange={(event) => updateFilters(event.currentTarget.form!)} className="obs-history-select"><option value="">All subjects</option>{subjects.map((s) => <option key={s} value={s}>{s}</option>)}</select>
         </label>
         <label className="obs-history-filter-field">
-          <span className="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-muted">Signal</span>
+          <span className="text-[12px] font-medium text-muted">Signal</span>
           <select aria-label="Signal" name="signalKey" defaultValue={defaults.signalKey} onChange={(event) => updateFilters(event.currentTarget.form!)} className="obs-history-select"><option value="">Any signal</option>{signalOptions.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>
         </label>
         <label className="obs-history-filter-field">
-          <span className="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-muted">From</span>
+          <span className="text-[12px] font-medium text-muted">From</span>
           <input
             aria-label="From"
             name="from"
@@ -147,7 +147,7 @@ export function HistoryFilters({
           />
         </label>
         <label className="obs-history-filter-field">
-          <span className="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-muted">To</span>
+          <span className="text-[12px] font-medium text-muted">To</span>
           <input aria-label="To" name="to" type="date" defaultValue={defaults.to} onChange={(event) => updateFilters(event.currentTarget.form!)} className="obs-history-date" />
         </label>
         {hasFilters && (
