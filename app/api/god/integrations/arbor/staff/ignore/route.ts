@@ -30,6 +30,6 @@ export const POST = withApi(async function POST(req: Request) {
   const url = new URL("/god/integrations/arbor", req.url);
   url.searchParams.set("connectionId", request.integrationId);
   url.searchParams.set("staffProvisioning", "ignored");
-  url.hash = "staff-review";
+  url.hash = "people";
   return NextResponse.redirect(url, 303);
 });

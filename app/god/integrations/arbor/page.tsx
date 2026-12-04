@@ -1123,53 +1123,7 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
               </div>
             </CollapsibleCard>
 
-            <section id="staff-review" className="scroll-mt-6">
-              <Card className="space-y-4">
-                <H3>Staff awaiting review ({staffProvisioningRequests.length})</H3>
-                <MetaText>Choose the school and role for each new Arbor staff member. Select both schools when appropriate.</MetaText>
-                {staffProvisioningRequests.length === 0 ? <MetaText>No staff awaiting review.</MetaText> : null}
-                {staffProvisioningRequests.map((request: { id: string; fullName: string; email: string | null; arborCreatedAt: Date | null; arborJobTitle: string | null }) => (
-                  <div key={request.id} className="flex items-start gap-4 rounded-md border border-border p-4">
-                  <details className="min-w-0 flex-1">
-                    <summary className="cursor-pointer font-medium">
-                      {request.fullName} · {request.email ?? "Email needed"}
-                      <span className="ml-3 text-xs font-normal text-muted">Job role in Arbor · {request.arborJobTitle || "Not provided"}</span>
-                      <span className="ml-3 text-xs font-normal text-muted">Date created in Arbor · {request.arborCreatedAt ? new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric" }).format(request.arborCreatedAt) : "Unavailable"}</span>
-                    </summary>
-                    <form method="post" action={connectionAction("/api/god/integrations/arbor/staff/provision")} className="mt-4 space-y-4">
-                      <CsrfInput token={csrfToken} />
-                      <input type="hidden" name="requestId" value={request.id} />
-                      <label className="block">Email
-                        <input type="email" name="email" required defaultValue={request.email ?? ""} className="field mt-1 w-full" />
-                      </label>
-                      <fieldset className="space-y-2">
-                        <legend className="font-medium">School access</legend>
-                        {integration.schools.map((school: { tenantId: string; tenant: { name: string } }) => (
-                          <label key={school.tenantId} className="flex items-center gap-2">
-                            <input type="checkbox" name="tenantId" value={school.tenantId} />{school.tenant.name}
-                          </label>
-                        ))}
-                      </fieldset>
-                      <label className="block">Role
-                        <select name="role" required defaultValue="" className="field mt-1 w-full">
-                          <option value="" disabled>Choose a role</option>
-                          {[["TEACHER", "Teacher"], ["SUPPORT", "Support"], ["HOD", "Head of department"], ["LEADER", "Leader"], ["SLT", "SLT"], ["HR", "HR"], ["ON_CALL", "On call"], ["ADMIN", "School admin"]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                        </select>
-                      </label>
-                      <SubmitButton>Create staff account</SubmitButton>
-                    </form>
-                  </details>
-                    <form method="post" action={connectionAction("/api/god/integrations/arbor/staff/ignore")} className="shrink-0">
-                      <CsrfInput token={csrfToken} />
-                      <input type="hidden" name="requestId" value={request.id} />
-                      <SubmitButton variant="secondary" aria-label={`Ignore ${request.fullName}`} title="Keep this Arbor record out of future staff reviews">Ignore</SubmitButton>
-                    </form>
-                  </div>
-                ))}
-              </Card>
-            </section>
-
-            <CollapsibleCard id="people" title="Staff and student syncing" icon={SECTION_ICON.people} iconClassName={SECTION_TILE_CLASS.people} defaultOpen={false} attention={visibleAlert("people", peopleAlert)} attentionKey="people" attentionFingerprint={peopleAlert ?? undefined} attentionMessage="The people sync needs review. Check the latest result below before acknowledging it." connectionId={integration.id} csrfToken={csrfToken}>
+            <CollapsibleCard id="people" title="Staff and student syncing" icon={SECTION_ICON.people} iconClassName={SECTION_TILE_CLASS.people} defaultOpen={staffProvisioningRequests.length > 0} attention={visibleAlert("people", peopleAlert)} attentionKey="people" attentionFingerprint={peopleAlert ?? undefined} attentionMessage="The people sync needs review. Check the latest result below before acknowledging it." connectionId={integration.id} csrfToken={csrfToken}>
               <div className="space-y-4">
                 <div>
                   <H3>People records update nightly</H3>
@@ -1179,6 +1133,51 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
                   <form method="post" action={connectionAction("/api/god/integrations/arbor/preview/students")} className={actionButtonClass}><CsrfInput token={csrfToken} /><SubmitButton variant="secondary" className="w-full">Check students</SubmitButton></form>
                   <form method="post" action={connectionAction("/api/god/integrations/arbor/preview/staff")} className={actionButtonClass}><CsrfInput token={csrfToken} /><SubmitButton variant="secondary" className="w-full">Check staff</SubmitButton></form>
                 </div>
+                <section id="staff-review" className="scroll-mt-6">
+                  <Card className="space-y-4" tone="inset">
+                    <H3>Staff awaiting review ({staffProvisioningRequests.length})</H3>
+                    <MetaText>Choose the school and role for each new Arbor staff member. Select both schools when appropriate.</MetaText>
+                    {staffProvisioningRequests.length === 0 ? <MetaText>No staff awaiting review.</MetaText> : null}
+                    {staffProvisioningRequests.map((request: { id: string; fullName: string; email: string | null; arborCreatedAt: Date | null; arborJobTitle: string | null }) => (
+                      <div key={request.id} className="flex items-start gap-4 rounded-md border border-border p-4">
+                      <details className="min-w-0 flex-1">
+                        <summary className="cursor-pointer font-medium">
+                          {request.fullName} · {request.email ?? "Email needed"}
+                          <span className="ml-3 text-xs font-normal text-muted">Job role in Arbor · {request.arborJobTitle || "Not provided"}</span>
+                          <span className="ml-3 text-xs font-normal text-muted">Date created in Arbor · {request.arborCreatedAt ? new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric" }).format(request.arborCreatedAt) : "Unavailable"}</span>
+                        </summary>
+                        <form method="post" action={connectionAction("/api/god/integrations/arbor/staff/provision")} className="mt-4 space-y-4">
+                          <CsrfInput token={csrfToken} />
+                          <input type="hidden" name="requestId" value={request.id} />
+                          <label className="block">Email
+                            <input type="email" name="email" required defaultValue={request.email ?? ""} className="field mt-1 w-full" />
+                          </label>
+                          <fieldset className="space-y-2">
+                            <legend className="font-medium">School access</legend>
+                            {integration.schools.map((school: { tenantId: string; tenant: { name: string } }) => (
+                              <label key={school.tenantId} className="flex items-center gap-2">
+                                <input type="checkbox" name="tenantId" value={school.tenantId} />{school.tenant.name}
+                              </label>
+                            ))}
+                          </fieldset>
+                          <label className="block">Role
+                            <select name="role" required defaultValue="" className="field mt-1 w-full">
+                              <option value="" disabled>Choose a role</option>
+                              {[["TEACHER", "Teacher"], ["SUPPORT", "Support"], ["HOD", "Head of department"], ["LEADER", "Leader"], ["SLT", "SLT"], ["HR", "HR"], ["ON_CALL", "On call"], ["ADMIN", "School admin"]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            </select>
+                          </label>
+                          <SubmitButton>Create staff account</SubmitButton>
+                        </form>
+                      </details>
+                        <form method="post" action={connectionAction("/api/god/integrations/arbor/staff/ignore")} className="shrink-0">
+                          <CsrfInput token={csrfToken} />
+                          <input type="hidden" name="requestId" value={request.id} />
+                          <SubmitButton variant="secondary" aria-label={`Ignore ${request.fullName}`} title="Keep this Arbor record out of future staff reviews">Ignore</SubmitButton>
+                        </form>
+                      </div>
+                    ))}
+                  </Card>
+                </section>
                 <Card className="space-y-4" tone="inset">
                   <div>
                     <div className="text-xs font-semibold uppercase tracking-[0.12em] text-accent">One-off setup</div>
