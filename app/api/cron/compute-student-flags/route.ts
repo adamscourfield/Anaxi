@@ -1,9 +1,22 @@
 import { NextResponse } from "next/server";
 import { assertCronAuthorized } from "@/lib/cronAuth";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { computeFlags, FLAG_WINDOW_OPTIONS_DAYS } from "@/modules/students/flags";
 
-const BATCH_SIZE = 100;
+const BATCH_SIZE = 200;
+const DAY_MS = 24 * 3600 * 1000;
+const DUPLICATE_WINDOW_MS = 7 * DAY_MS;
+// The widest flag window compares the last 28 days with the 112 days before
+// it (5 x 28 in total). Reading every snapshot since records began made this
+// job outgrow its time limit once nightly Arbor attendance arrived (about 2,300
+// new rows a night), so it 504'd and failed the whole Arbor nightly workflow.
+// A margin is kept so a student whose latest snapshot is up to 60 days old is
+// still assessed against a complete baseline.
+const SNAPSHOT_LOOKBACK_DAYS = 5 * Math.max(...FLAG_WINDOW_OPTIONS_DAYS) + 60;
+
+// Waits for the whole run; it should now finish well inside this.
+export const maxDuration = 300;
 
 /** Flags are computed per rolling window; the window is folded into the key so a
  * 7-day spike and a 28-day spike on the same metric don't dedupe each other out. */
@@ -18,16 +31,39 @@ export async function POST(req: Request) {
   let created = 0;
   let scanned = 0;
   let cursor: string | undefined;
+  const snapshotsFrom = new Date(Date.now() - SNAPSHOT_LOOKBACK_DAYS * DAY_MS);
 
   for (;;) {
     const students = await prisma.student.findMany({
       take: BATCH_SIZE,
       ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
       orderBy: { id: "asc" },
-      include: { snapshots: { orderBy: { snapshotDate: "asc" } } },
+      // Archived pupils never surface flags, so do not spend the run on them.
+      where: { status: { not: "ARCHIVED" } },
+      select: {
+        id: true,
+        tenantId: true,
+        snapshots: {
+          where: { snapshotDate: { gte: snapshotsFrom } },
+          orderBy: { snapshotDate: "asc" },
+          select: { snapshotDate: true, attendancePct: true, detentionsCount: true, internalExclusionsCount: true, suspensionsCount: true, onCallsCount: true, latenessCount: true },
+        },
+      },
     });
 
     if (!students.length) break;
+
+    // One query per batch for the 7-day duplicate check, rather than one per flag.
+    const openFlags = await prisma.studentChangeFlag.findMany({
+      where: {
+        studentId: { in: students.map((student) => student.id) },
+        resolvedAt: null,
+        createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+      },
+      select: { tenantId: true, studentId: true, flagKey: true },
+    });
+    const openFlagKeys = new Set(openFlags.map((flag) => `${flag.tenantId}:${flag.studentId}:${flag.flagKey}`));
+    const toCreate: Prisma.StudentChangeFlagCreateManyInput[] = [];
 
     for (const student of students) {
       scanned += 1;
@@ -54,39 +90,27 @@ export async function POST(req: Request) {
 
         for (const flag of flags) {
           const flagKey = windowedFlagKey(flag.flagKey, windowDays);
-          const duplicate = await prisma.studentChangeFlag.findFirst({
-            where: {
-              tenantId: student.tenantId,
-              studentId: student.id,
-              flagKey,
-              resolvedAt: null,
-              createdAt: { gte: new Date(Date.now() - 7 * 24 * 3600 * 1000) },
-            },
+          const key = `${student.tenantId}:${student.id}:${flagKey}`;
+          if (openFlagKeys.has(key)) continue;
+          openFlagKeys.add(key);
+          toCreate.push({
+            tenantId: student.tenantId,
+            studentId: student.id,
+            flagKey,
+            severity: flag.severity,
+            baselineFrom,
+            baselineTo,
+            currentFrom,
+            currentTo: latestDate,
+            detailsJson: { ...flag.details, windowDays },
           });
-          if (duplicate) continue;
-
-          try {
-            await prisma.studentChangeFlag.create({
-              data: {
-                tenantId: student.tenantId,
-                studentId: student.id,
-                flagKey,
-                severity: flag.severity,
-                baselineFrom,
-                baselineTo,
-                currentFrom,
-                currentTo: latestDate,
-                detailsJson: { ...flag.details, windowDays },
-              },
-            });
-            created += 1;
-          } catch (err: unknown) {
-            const code = (err as { code?: string })?.code;
-            if (code === "P2002") continue;
-            throw err;
-          }
         }
       }
+    }
+
+    if (toCreate.length) {
+      const result = await prisma.studentChangeFlag.createMany({ data: toCreate });
+      created += result.count;
     }
 
     cursor = students[students.length - 1].id;

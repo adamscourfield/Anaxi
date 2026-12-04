@@ -15,6 +15,8 @@ import { FormField } from "@/components/ui/form-field";
 import { H3, MetaText } from "@/components/ui/typography";
 import { mapArborAssessment, mapArborAssessmentForYearGroup } from "@/lib/integrations/arbor/assessmentPolicy";
 import { arborConnectionHref } from "@/lib/integrations/arbor/connectionScope";
+import { ArborHealthPanel } from "@/components/god/ArborHealthPanel";
+import { HEALTH_FEED_ENTITY, assessmentFreshness, feedFreshness, type FeedFreshness, type HealthFeed, type HealthScanResult, type SyncRunSummary } from "@/lib/integrations/arbor/healthScan";
 
 // This page embeds a request-specific, httpOnly-cookie-backed CSRF value.
 export const dynamic = "force-dynamic";
@@ -354,6 +356,31 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
     && typeof assessmentSync.lastInspected.reviewedMarks === "number"
     ? assessmentSync.lastInspected
     : null;
+  // Health check: latest and latest-successful run per feed, queried directly
+  // so a busy feed (attendance runs often) cannot push the others out of view.
+  const now = new Date();
+  const runSelect = { status: true, startedAt: true, finishedAt: true, errorSummary: true, recordsCreated: true, recordsUpdated: true };
+  const feedFreshnessByFeed: Partial<Record<HealthFeed, FeedFreshness>> = {};
+  if (integration) {
+    await Promise.all((Object.entries(HEALTH_FEED_ENTITY) as Array<[HealthFeed, string]>).map(async ([feed, entityType]) => {
+      const [latest, lastSuccess] = await Promise.all([
+        (prisma as any).sharedIntegrationSyncRun.findFirst({ where: { integrationId: integration.id, entityType }, orderBy: { startedAt: "desc" }, select: runSelect }) as Promise<SyncRunSummary | null>,
+        (prisma as any).sharedIntegrationSyncRun.findFirst({ where: { integrationId: integration.id, entityType, status: { in: ["SUCCESS", "PARTIAL"] } }, orderBy: { startedAt: "desc" }, select: runSelect }) as Promise<SyncRunSummary | null>,
+      ]);
+      feedFreshnessByFeed[feed] = feedFreshness(latest, lastSuccess, now);
+    }));
+    const lastImportAt = typeof assessmentSync.lastInspected?.at === "string" ? new Date(assessmentSync.lastInspected.at) : null;
+    const catalogueRefreshedRaw = (assessmentSync as { catalogueRefreshedAt?: unknown; preparedAt?: unknown }).catalogueRefreshedAt ?? (assessmentSync as { preparedAt?: unknown }).preparedAt;
+    feedFreshnessByFeed.assessments = assessmentFreshness({
+      approvedCycles: approvedAssessmentCycles.size,
+      remainingSheets: assessmentImportRemaining,
+      lastImportAt: lastImportAt && !Number.isNaN(lastImportAt.getTime()) ? lastImportAt : null,
+      catalogueRefreshedAt: typeof catalogueRefreshedRaw === "string" ? new Date(catalogueRefreshedRaw) : null,
+    }, now);
+  }
+  const lastHealthScan = integration?.config?.lastHealthScan && typeof integration.config.lastHealthScan === "object" && Array.isArray(integration.config.lastHealthScan.probes)
+    ? integration.config.lastHealthScan as HealthScanResult
+    : null;
   const secondaryTenantIds = schools
     .filter((school) => selected.has(school.id))
     .filter((school) => school.tenantSettings?.schoolType === "SECONDARY")
@@ -442,7 +469,7 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
         subtitle="Connections, sync health and school data operations."
       />
 
-      {integration?.status === "CONNECTED" && <nav className={styles.jumpNav} aria-label="Arbor operations">{[["connection","Connection"],["people","People"],["attendance","Attendance"],["behaviour","Behaviour"],["timetable","Timetable"],["assessments","Assessments"],["photos","Photos"],["leave","Leave"]].map(([id,label])=><a key={id} href={`#${id}`}>{label}</a>)}</nav>}
+      {integration?.status === "CONNECTED" && <nav className={styles.jumpNav} aria-label="Arbor operations">{[["health","Health"],["connection","Connection"],["people","People"],["attendance","Attendance"],["behaviour","Behaviour"],["timetable","Timetable"],["assessments","Assessments"],["photos","Photos"],["leave","Leave"]].map(([id,label])=><a key={id} href={`#${id}`}>{label}</a>)}</nav>}
 
       <Card className="space-y-4" tone="inset">
         <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -508,6 +535,23 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
             <ArborProgressRow label="Assessment discovery" percent={assessmentDiscoveryPercent} tone={assessmentNeedsAttention ? "warning" : assessmentDiscoveryComplete ? "success" : "neutral"} detail={preparedAssessmentDefinitions ? assessmentDiscoveryComplete ? `${preparedAssessmentDefinitions} prepared definitions checked; ready for review.` : `${assessmentDefinitionsChecked} of ${preparedAssessmentDefinitions} prepared definitions checked automatically.` : "Awaiting the assessment catalogue."} icon={SECTION_ICON.assessments} iconClassName={SECTION_TILE_CLASS.assessments} />
           </div>
         </Card>
+      ) : null}
+
+      {integration?.status === "CONNECTED" ? (
+        <ArborHealthPanel
+          scanAction={connectionAction("/api/god/integrations/arbor/scan")}
+          refreshCatalogueAction={connectionAction("/api/god/integrations/arbor/preview/assessments/active")}
+          csrfToken={csrfToken}
+          scan={lastHealthScan}
+          freshness={feedFreshnessByFeed}
+          now={now}
+        />
+      ) : null}
+
+      {params?.scan === "not-configured" ? (
+        <StatusBanner variant="danger" title="Arbor scan could not run.">
+          Save the Arbor application credentials for this connection first. Nothing was read.
+        </StatusBanner>
       ) : null}
 
       {params?.photo === "success" ? (
