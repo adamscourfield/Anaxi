@@ -16,6 +16,7 @@ import { H3, MetaText } from "@/components/ui/typography";
 import { mapArborAssessment, mapArborAssessmentForYearGroup } from "@/lib/integrations/arbor/assessmentPolicy";
 import { arborConnectionHref } from "@/lib/integrations/arbor/connectionScope";
 import { ArborHealthPanel } from "@/components/god/ArborHealthPanel";
+import { ImportCycleButton, ImportCycleProgress } from "@/components/god/ImportCycleButton";
 import { cycleSchoolStatus, readOutcomes, type CycleSchoolStatus } from "@/lib/integrations/arbor/assessmentImportStatus";
 import { HEALTH_FEED_ENTITY, assessmentFreshness, feedFreshness, type FeedFreshness, type HealthFeed, type HealthScanResult, type SyncRunSummary } from "@/lib/integrations/arbor/healthScan";
 
@@ -117,11 +118,7 @@ function NotInSchoolPanel({ cycles, statusByKey, importAction, csrfToken }: { cy
         <div className="font-medium">{cycle.label}</div>
         <CycleSchoolStatusLine status={statusByKey.get(cycle.key)} />
       </div>
-      <form method="post" action={importAction} className="shrink-0">
-        <CsrfInput token={csrfToken} />
-        <input type="hidden" name="importCycleKey" value={cycle.key} />
-        <SubmitButton variant="secondary" className="w-full sm:w-auto">Import to school</SubmitButton>
-      </form>
+      <ImportCycleButton action={importAction} csrfToken={csrfToken} cycleKey={cycle.key} label={cycle.label} sheets={cycle.definitionIds.length}>Import to school</ImportCycleButton>
     </div>
   );
   return (
@@ -1408,6 +1405,9 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
                 ) : null}
 
                 {assessmentCycles.length ? (
+                  <ImportCycleProgress />
+                ) : null}
+                {assessmentCycles.length ? (
                   <NotInSchoolPanel
                     cycles={assessmentCycles}
                     statusByKey={cycleStatusByKey}
@@ -1444,7 +1444,7 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
                                       </span>
                                     </label>
                                     <div className="flex shrink-0 items-center gap-3">
-                                      <button type="submit" formAction={connectionAction("/api/god/integrations/arbor/sync/assessments")} name="importCycleKey" value={cycle.key} className="rounded-sm border border-border bg-[var(--surface-container-lowest)] px-3 py-1.5 text-sm font-semibold text-[var(--on-surface)] hover:border-accent">{cycleStatusByKey.get(cycle.key)?.state === "in-school" ? "Re-import" : "Import to school"}</button>
+                                      <ImportCycleButton formAction={connectionAction("/api/god/integrations/arbor/sync/assessments")} cycleKey={cycle.key} label={cycle.label} sheets={cycle.definitionIds.length}>{cycleStatusByKey.get(cycle.key)?.state === "in-school" ? "Re-import" : "Import to school"}</ImportCycleButton>
                                       <Link href={assessmentReviewHref(cycle.key, integration.id)} className="text-sm font-semibold text-accent underline underline-offset-4">Open review</Link>
                                       <button type="submit" name="deleteCycleKey" value={cycle.key} className="rounded-sm border border-error/35 bg-[var(--pill-error-bg)] px-3 py-1.5 text-sm font-semibold text-error hover:border-error/60">Remove cycle</button>
                                     </div>
