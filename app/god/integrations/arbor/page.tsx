@@ -16,6 +16,7 @@ import { H3, MetaText } from "@/components/ui/typography";
 import { mapArborAssessment, mapArborAssessmentForYearGroup } from "@/lib/integrations/arbor/assessmentPolicy";
 import { arborConnectionHref } from "@/lib/integrations/arbor/connectionScope";
 import { ArborHealthPanel } from "@/components/god/ArborHealthPanel";
+import { cycleSchoolStatus, readOutcomes, type CycleSchoolStatus } from "@/lib/integrations/arbor/assessmentImportStatus";
 import { HEALTH_FEED_ENTITY, assessmentFreshness, feedFreshness, type FeedFreshness, type HealthFeed, type HealthScanResult, type SyncRunSummary } from "@/lib/integrations/arbor/healthScan";
 
 // This page embeds a request-specific, httpOnly-cookie-backed CSRF value.
@@ -25,7 +26,8 @@ type PreparedAssessmentDefinition = { id: string; label: string; assessmentDate?
 // Keep the operator-facing progress card aligned with the safe, exact-target
 // importer. Earlier completed IDs may have been recorded before this source
 // selection was available and must be retried.
-const HISTORIC_IMPORT_VERSION = 9;
+// Keep in step with sync/assessments/route.ts.
+const HISTORIC_IMPORT_VERSION = 10;
 type ProposedAssessmentCycle = {
   key: string;
   label: string;
@@ -33,6 +35,7 @@ type ProposedAssessmentCycle = {
   yearGroup: string;
   gradeFormat: string;
   definitions: string[];
+  definitionIds: string[];
 };
 
 function proposedAssessmentCycles(config: unknown): ProposedAssessmentCycle[] {
@@ -58,6 +61,7 @@ function proposedAssessmentCycles(config: unknown): ProposedAssessmentCycle[] {
       const existing = cycles.get(cycle.cycleExternalId);
       if (existing) {
         if (!existing.definitions.includes(definition.label)) existing.definitions.push(definition.label);
+        if (!existing.definitionIds.includes(definition.id)) existing.definitionIds.push(definition.id);
       } else {
         cycles.set(cycle.cycleExternalId, {
           key: cycle.cycleExternalId,
@@ -66,11 +70,79 @@ function proposedAssessmentCycles(config: unknown): ProposedAssessmentCycle[] {
           yearGroup,
           gradeFormat: cycle.gradeFormat === "PERCENTAGE" ? "Percentage" : cycle.gradeFormat === "A_LEVEL" ? "A-Level grades" : "GCSE grades",
           definitions: [definition.label],
+          definitionIds: [definition.id],
         });
       }
     }
   }
   return [...cycles.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+
+const CYCLE_STATUS_CLASS: Record<CycleSchoolStatus["state"], string> = {
+  "in-school": "bg-success/10 text-success",
+  waiting: "bg-[var(--surface-container)] text-muted",
+  empty: "bg-[#fff4e5] text-[#9a5b00]",
+  "not-approved": "bg-[var(--surface-container)] text-muted",
+};
+const CYCLE_STATUS_LABEL: Record<CycleSchoolStatus["state"], string> = {
+  "in-school": "In school",
+  waiting: "Waiting to import",
+  empty: "Not in school",
+  "not-approved": "Not approved",
+};
+
+/** One line under each discovered cycle: has it reached the school, and if not, why. */
+function CycleSchoolStatusLine({ status }: { status: CycleSchoolStatus | undefined }) {
+  if (!status) return null;
+  return (
+    <span className="mt-2 flex items-start gap-2">
+      <span className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-semibold ${CYCLE_STATUS_CLASS[status.state]}`}>{CYCLE_STATUS_LABEL[status.state]}</span>
+      <MetaText className="min-w-0">{status.message}</MetaText>
+    </span>
+  );
+}
+
+/**
+ * The first thing in Assessment syncing: every discovered cycle that is not
+ * in the school's Assessments area yet, with the reason and a one-click import.
+ */
+function NotInSchoolPanel({ cycles, statusByKey, importAction, csrfToken }: { cycles: ProposedAssessmentCycle[]; statusByKey: Map<string, CycleSchoolStatus>; importAction: string; csrfToken: string }) {
+  const missing = cycles.filter((cycle) => statusByKey.get(cycle.key)?.state !== "in-school");
+  const approvedMissing = missing.filter((cycle) => statusByKey.get(cycle.key)?.state !== "not-approved");
+  const notApproved = missing.filter((cycle) => statusByKey.get(cycle.key)?.state === "not-approved");
+  const inSchool = cycles.length - missing.length;
+  const row = (cycle: ProposedAssessmentCycle) => (
+    <div key={cycle.key} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        <div className="font-medium">{cycle.label}</div>
+        <CycleSchoolStatusLine status={statusByKey.get(cycle.key)} />
+      </div>
+      <form method="post" action={importAction} className="shrink-0">
+        <CsrfInput token={csrfToken} />
+        <input type="hidden" name="importCycleKey" value={cycle.key} />
+        <SubmitButton variant="secondary" className="w-full sm:w-auto">Import to school</SubmitButton>
+      </form>
+    </div>
+  );
+  return (
+    <div id="not-in-school" className="scroll-mt-6 space-y-3 rounded-sm border border-border/70 bg-[var(--surface-container-lowest)] p-4">
+      <div>
+        <H3 className="text-base">{missing.length ? `${missing.length} assessment ${missing.length === 1 ? "set is" : "sets are"} not in the school yet` : "Every discovered assessment set is in the school"}</H3>
+        <MetaText className="mt-1">
+          {inSchool} of {cycles.length} discovered {cycles.length === 1 ? "set is" : "sets are"} in the school&apos;s Assessments area. Import to school approves the set and brings in its marks now. It then keeps updating every night.
+        </MetaText>
+      </div>
+      {approvedMissing.length ? (
+        <div className="divide-y divide-border/60 rounded-sm border border-border/60">{approvedMissing.map(row)}</div>
+      ) : null}
+      {notApproved.length ? (
+        <details className="rounded-sm border border-border/60">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">{notApproved.length} not approved yet</summary>
+          <div className="divide-y divide-border/60 border-t border-border/60">{notApproved.map(row)}</div>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
 function assessmentReviewHref(cycleKey: string, connectionId: string): string {
@@ -329,6 +401,7 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
       historicImportVersion?: number;
       historicImportCursor?: number;
       historicImportedDefinitionIds?: string[];
+      historicImportOutcomes?: unknown;
       lastInspected?: { label?: unknown; reviewedMarks?: unknown; imported?: unknown; targets?: unknown; progressMarks?: unknown; qualificationMarks?: unknown; unlinkedStudents?: unknown; unmappedCohorts?: unknown; unapprovedCycles?: unknown; missingOwners?: unknown; at?: unknown };
     }
     : {};
@@ -392,6 +465,35 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
       _count: { _all: true },
     })
     : [];
+  // What each discovered cycle has actually put in the school's Assessments
+  // area. A cycle row only exists once one of its marks has been imported.
+  const cycleResultsInSchool = new Map<string, { count: number; schools: Set<string> }>();
+  if (integration && assessmentCycles.length) {
+    const schoolNameById = new Map<string, string>(integration.schools.map((school: { tenantId: string; tenant: { name: string } }) => [school.tenantId, school.tenant.name]));
+    const storedCycles: Array<{ externalId: string | null; tenantId: string; points: Array<{ assessments: Array<{ _count: { results: number } }> }> }> = await (prisma as any).assessmentCycle.findMany({
+      where: { tenantId: { in: [...schoolNameById.keys()] }, dataSource: "ARBOR", externalId: { in: assessmentCycles.map((cycle) => cycle.key) } },
+      select: { externalId: true, tenantId: true, points: { select: { assessments: { select: { _count: { select: { results: true } } } } } } },
+    });
+    for (const stored of storedCycles) {
+      if (!stored.externalId) continue;
+      const count = stored.points.reduce((sum, point) => sum + point.assessments.reduce((inner, assessment) => inner + assessment._count.results, 0), 0);
+      const entry = cycleResultsInSchool.get(stored.externalId) ?? { count: 0, schools: new Set<string>() };
+      entry.count += count;
+      if (count > 0) entry.schools.add(schoolNameById.get(stored.tenantId) ?? "school");
+      cycleResultsInSchool.set(stored.externalId, entry);
+    }
+  }
+  const importOutcomes = assessmentSync.historicImportVersion === HISTORIC_IMPORT_VERSION ? readOutcomes(assessmentSync.historicImportOutcomes) : {};
+  const cycleStatusByKey = new Map(assessmentCycles.map((cycle) => {
+    const stored = cycleResultsInSchool.get(cycle.key);
+    return [cycle.key, cycleSchoolStatus({
+      approved: approvedAssessmentCycles.has(cycle.key),
+      resultCount: stored?.count ?? 0,
+      schoolNames: [...(stored?.schools ?? [])],
+      outcomes: cycle.definitionIds.map((id) => importOutcomes[id]),
+    })] as const;
+  }));
+  const cyclesMissingFromSchool = assessmentCycles.filter((cycle) => approvedAssessmentCycles.has(cycle.key) && cycleStatusByKey.get(cycle.key)?.state !== "in-school").length;
   const studentCountByYearGroup = new Map(activeStudentsByYearGroup.map((row) => [row.yearGroup, row._count._all]));
   const previewCount = (value: string | string[] | undefined) => {
     const text = Array.isArray(value) ? value[0] : value;
@@ -769,7 +871,9 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
       ) : null}
 
       {params?.assessmentImport === "success" ? (
-        <StatusBanner variant="success" title="Approved assessment results imported.">
+        <StatusBanner variant="success" title={params.assessmentImportCycle ? `${assessmentCycles.find((cycle) => cycle.key === params.assessmentImportCycle)?.label ?? "Assessment set"} imported.` : "Approved assessment results imported."}>
+          {params.assessmentImportCycle && previewCount(params.assessmentImported) === 0 ? "No marks were written. The reason is shown on the cycle under Assessment syncing. " : null}
+          {params.assessmentImportCycle && previewCount(params.assessmentImported) > 0 ? "It is now in the school's Assessments area. " : null}
           {previewCount(params.assessmentImported)} verified mark{previewCount(params.assessmentImported) === 1 ? "" : "s"} from {previewCount(params.assessmentImportSheets)} reviewed subject sheet{previewCount(params.assessmentImportSheets) === 1 ? "" : "s"} were written to Attainment. {previewCount(params.assessmentImportRemaining)} approved sheet{previewCount(params.assessmentImportRemaining) === 1 ? "" : "s"} remain.
         </StatusBanner>
       ) : null}
@@ -1232,7 +1336,7 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
               </div>
             </CollapsibleCard>
 
-            <CollapsibleCard id="assessments" title="Assessment syncing" icon={SECTION_ICON.assessments} iconClassName={SECTION_TILE_CLASS.assessments} defaultOpen={false} attention={visibleAlert("assessments", assessmentAlert)} attentionKey="assessments" attentionFingerprint={assessmentAlert ?? undefined} attentionMessage="Assessment review needs attention. Check the cycle status below before acknowledging it." connectionId={integration.id} csrfToken={csrfToken}>
+            <CollapsibleCard id="assessments" title="Assessment syncing" icon={SECTION_ICON.assessments} iconClassName={SECTION_TILE_CLASS.assessments} defaultOpen={cyclesMissingFromSchool > 0 || Boolean(params?.assessmentImportCycle)} attention={visibleAlert("assessments", assessmentAlert)} attentionKey="assessments" attentionFingerprint={assessmentAlert ?? undefined} attentionMessage="Assessment review needs attention. Check the cycle status below before acknowledging it." connectionId={integration.id} csrfToken={csrfToken}>
               <div className="space-y-4">
                 <div>
                   <H3>Assessment review</H3>
@@ -1282,6 +1386,7 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
                   <div className="rounded-sm border border-success/25 bg-success/5 p-4">
                     <H3 className="text-base">Assessment import progress</H3>
                     <MetaText className="mt-1">{approvedAssessmentCycles.size} approved {approvedAssessmentCycles.size === 1 ? "cycle is" : "cycles are"} ready to import. Only verified, graded marks from the reviewed subject sheets are written to Attainment.</MetaText>
+                    {cyclesMissingFromSchool ? <MetaText className="mt-1 font-semibold text-[#9a5b00]">{cyclesMissingFromSchool} approved {cyclesMissingFromSchool === 1 ? "cycle is" : "cycles are"} not in the school&apos;s Assessments yet. The reason is shown under each cycle below.</MetaText> : null}
                     <div className="mt-3 flex flex-wrap items-center gap-3">
                       <form method="post" action={connectionAction("/api/god/integrations/arbor/sync/assessments")}>
                         <CsrfInput token={csrfToken} />
@@ -1303,6 +1408,15 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
                 ) : null}
 
                 {assessmentCycles.length ? (
+                  <NotInSchoolPanel
+                    cycles={assessmentCycles}
+                    statusByKey={cycleStatusByKey}
+                    importAction={connectionAction("/api/god/integrations/arbor/sync/assessments")}
+                    csrfToken={csrfToken}
+                  />
+                ) : null}
+
+                {assessmentCycles.length ? (
                   <form method="post" action={connectionAction("/api/god/integrations/arbor/assessments/approval")} className="space-y-4">
                     <CsrfInput token={csrfToken} />
                     <div className="space-y-3">
@@ -1313,7 +1427,7 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
                           <details key={academicYear} className="rounded-sm border border-border/70 bg-[var(--surface-container-lowest)]">
                             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 font-semibold [&::-webkit-details-marker]:hidden">
                               <span>{academicYear}</span>
-                              <MetaText>{cycles.length} proposed {cycles.length === 1 ? "cycle" : "cycles"}{approved ? ` · ${approved} approved` : ""} · manage cycles</MetaText>
+                              <MetaText>{cycles.length} proposed {cycles.length === 1 ? "cycle" : "cycles"}{approved ? ` · ${approved} approved` : ""}{(() => { const missing = cycles.filter((cycle) => approvedAssessmentCycles.has(cycle.key) && cycleStatusByKey.get(cycle.key)?.state !== "in-school").length; return missing ? ` · ${missing} not in school yet` : ""; })()} · manage cycles</MetaText>
                             </summary>
                             <div className="divide-y divide-border/70 border-t border-border/70">
                               {cycles.map((cycle) => {
@@ -1326,9 +1440,11 @@ function MenuItemForm({ action, csrfToken, hidden, children }: { action: string;
                                         <span className="block font-medium">{cycle.label}</span>
                                         <MetaText className="mt-1">{cycle.gradeFormat} · {students} active {students === 1 ? "student" : "students"} · {cycle.definitions.length} Arbor {cycle.definitions.length === 1 ? "definition" : "definitions"}</MetaText>
                                         <MetaText className="mt-1 break-words">{cycle.definitions.slice(0, 3).join(" · ")}{cycle.definitions.length > 3 ? ` +${cycle.definitions.length - 3} more` : ""}</MetaText>
+                                        <CycleSchoolStatusLine status={cycleStatusByKey.get(cycle.key)} />
                                       </span>
                                     </label>
                                     <div className="flex shrink-0 items-center gap-3">
+                                      <button type="submit" formAction={connectionAction("/api/god/integrations/arbor/sync/assessments")} name="importCycleKey" value={cycle.key} className="rounded-sm border border-border bg-[var(--surface-container-lowest)] px-3 py-1.5 text-sm font-semibold text-[var(--on-surface)] hover:border-accent">{cycleStatusByKey.get(cycle.key)?.state === "in-school" ? "Re-import" : "Import to school"}</button>
                                       <Link href={assessmentReviewHref(cycle.key, integration.id)} className="text-sm font-semibold text-accent underline underline-offset-4">Open review</Link>
                                       <button type="submit" name="deleteCycleKey" value={cycle.key} className="rounded-sm border border-error/35 bg-[var(--pill-error-bg)] px-3 py-1.5 text-sm font-semibold text-error hover:border-error/60">Remove cycle</button>
                                     </div>

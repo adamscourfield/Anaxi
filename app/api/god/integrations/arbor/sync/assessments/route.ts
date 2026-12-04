@@ -6,8 +6,10 @@ import { assertCsrfFromForm } from "@/lib/csrf";
 import { decryptCredentials } from "@/lib/integrationSecrets";
 import { arborAssessmentFamily, arborAssessmentLabel, arborHistoricYearGroup, arborYearGroupAtAssessment, mapArborAssessment, mapArborAssessmentForYearGroup, type ArborAssessmentMapping } from "@/lib/integrations/arbor/assessmentPolicy";
 import { ArborClient, arborAssessmentMarkValue, type ArborAssessmentMark, type ArborQualificationResult } from "@/lib/integrations/arbor/client";
+import { definitionsToImport, isDefinitionCurrent, readOutcomes, type DefinitionImportOutcome } from "@/lib/integrations/arbor/assessmentImportStatus";
 import type { ArborCredentials } from "@/lib/integrations/arbor/types";
 import { normalizeGrade } from "@/modules/assessments/gradeNormalizer";
+import { PLATFORM_TENANT_ID } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
 
 // A superintendent-requested import may include many reviewed subjects. Keep
@@ -17,7 +19,7 @@ export const maxDuration = 300;
 
 type PreparedDefinition = { id: string; label: string; assessmentDate?: string | null; periodHint?: string | null; yearGroups?: string[]; source?: "PROGRESS_MARK" | "BATCH_TARGET" | "BATCH" };
 type HistoricFamilyProgress = { chunk?: number; markPage?: number; complete?: boolean };
-type AssessmentSyncState = { definitions?: PreparedDefinition[]; historicalDefinitions?: PreparedDefinition[]; historicYearCursor?: number; historicFamilyCursor?: number; historicFamilyProgress?: Record<string, HistoricFamilyProgress>; historicComplete?: boolean; historicDiscoveryVersion?: number; historicImportVersion?: number; historicImportCursor?: number; historicImportedDefinitionIds?: string[]; cursor?: number; markPage?: number; inspected?: number; matchedMarks?: number; importedMarks?: number; policyVersion?: number };
+type AssessmentSyncState = { definitions?: PreparedDefinition[]; historicalDefinitions?: PreparedDefinition[]; historicYearCursor?: number; historicFamilyCursor?: number; historicFamilyProgress?: Record<string, HistoricFamilyProgress>; historicComplete?: boolean; historicDiscoveryVersion?: number; historicImportVersion?: number; historicImportCursor?: number; historicImportedDefinitionIds?: string[]; historicImportOutcomes?: Record<string, DefinitionImportOutcome>; cursor?: number; markPage?: number; inspected?: number; matchedMarks?: number; importedMarks?: number; policyVersion?: number };
 const ASSESSMENT_POLICY_VERSION = 3;
 // Keep the scheduled discovery aligned with the operator-triggered scan.
 // Dated marks are reclassified in v15 before they can be reviewed or approved.
@@ -27,7 +29,8 @@ const HISTORIC_DISCOVERY_VERSION = 15;
 // assessment ID alone is never sufficient to select marks for an import.
 // Version 9 imports a reviewed definition into the already approved cycle,
 // rather than attempting to infer its period again from a generic mark label.
-const HISTORIC_IMPORT_VERSION = 9;
+// v10: per-definition outcomes; empty imports are retried, not marked done.
+const HISTORIC_IMPORT_VERSION = 10;
 const MARK_PAGES_PER_RUN = 24;
 // A small combined group is paged to completion before moving on, so every
 // subject in the group is retained without serially scanning the full P8 list.
@@ -300,22 +303,30 @@ function addHistoricDefinition(target: Map<string, PreparedDefinition>, definiti
 export async function POST(req: Request) {
   const cronDenied = assertCronAuthorized(req);
   const manualImport = Boolean(cronDenied);
+  // "Import to school" on one cycle in God Mode: approve it if needed and
+  // import every reviewed sheet for that cycle now, even ones tried before.
+  let importCycleKey: string | null = null;
+  let actorId: string | null = null;
   if (manualImport) {
-    await requireSuperAdminUser();
+    const actor = await requireSuperAdminUser();
+    actorId = actor.id;
     const form = await req.formData();
     try {
       await assertCsrfFromForm(form);
     } catch {
       return NextResponse.json({ error: "Invalid CSRF token" }, { status: 403 });
     }
-    if (form.get("runNow") !== "1") return cronDenied!;
+    const requestedCycle = form.get("importCycleKey");
+    importCycleKey = typeof requestedCycle === "string" && requestedCycle ? requestedCycle : null;
+    if (form.get("runNow") !== "1" && !importCycleKey) return cronDenied!;
   }
   const manualResult = (params: Record<string, string>) => {
     const url = new URL("/god/integrations/arbor", req.url);
     const connectionId = new URL(req.url).searchParams.get("connectionId");
     if (connectionId) url.searchParams.set("connectionId", connectionId);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-    return NextResponse.redirect(url);
+    if (importCycleKey) url.hash = "assessments";
+    return NextResponse.redirect(url, 303);
   };
   const db = prisma as any;
   const integration = await db.sharedIntegration.findFirst({ where: arborConnectionWhere(req), include: { schools: { where: { enabled: true }, include: { tenant: { include: { tenantSettings: true } } } } } });
@@ -341,6 +352,40 @@ export async function POST(req: Request) {
       ? config.assessmentApprovedCycleKeys.filter((value): value is string => typeof value === "string")
       : [],
   );
+  // Cycle keys each reviewed definition belongs to (same mapping as the review list).
+  const cycleKeysForDefinition = (definition: PreparedDefinition): string[] => {
+    const mapping = mapArborAssessment(definition.label, definition.assessmentDate, definition.periodHint);
+    if (!mapping) return [];
+    return (definition.yearGroups?.length ? definition.yearGroups : mapping.yearGroups)
+      .map((yearGroup) => mapArborAssessmentForYearGroup(mapping, yearGroup)?.cycleExternalId)
+      .filter((key): key is string => Boolean(key));
+  };
+  if (importCycleKey) {
+    const excluded = new Set(Array.isArray(config.assessmentExcludedCycleKeys) ? config.assessmentExcludedCycleKeys : []);
+    const known = Array.isArray(savedState.historicalDefinitions) ? savedState.historicalDefinitions : [];
+    if (excluded.has(importCycleKey) || !known.some((definition) => cycleKeysForDefinition(definition).includes(importCycleKey!))) {
+      return manualResult({ assessmentImport: "unavailable" });
+    }
+    if (!approvedCycleKeys.has(importCycleKey)) {
+      // Importing a cycle is an explicit approval of it. Record it, keep the
+      // local config in step so the import's own save does not undo it.
+      approvedCycleKeys.add(importCycleKey);
+      config.assessmentApprovedCycleKeys = [...approvedCycleKeys];
+      config.assessmentImportApproved = true;
+      config.assessmentApprovalUpdatedAt = new Date().toISOString();
+      await db.sharedIntegration.update({ where: { id: integration.id }, data: { config } });
+      await db.auditLog.create({
+        data: {
+          tenantId: PLATFORM_TENANT_ID,
+          actorUserId: actorId,
+          action: "integration.arbor.assessment_cycles_approved",
+          targetType: "SharedIntegration",
+          targetId: integration.id,
+          afterJson: { approvedCycleKeys: [...approvedCycleKeys], via: "import-cycle", cycleKey: importCycleKey },
+        },
+      });
+    }
+  }
   // God Mode v18 discovers historic assessments from Arbor's parent batch
   // rosters. The legacy cron reader uses generic progress marks and would
   // overwrite those accurate review candidates with incomplete cohorts.
@@ -446,17 +491,23 @@ export async function POST(req: Request) {
         ? manualResult({ assessmentImport: "unavailable" })
         : NextResponse.json({ skipped: "no reviewed definitions for the approved cycles" });
     }
-    const completedIds = new Set(state.historicImportVersion === HISTORIC_IMPORT_VERSION && Array.isArray(state.historicImportedDefinitionIds)
-      ? state.historicImportedDefinitionIds
-      : []);
-    const pendingDefinitions = approvedDefinitions.filter((definition) => !completedIds.has(definition.id));
+    // Per-definition outcomes replace the old "imported once" list. A sheet
+    // counts as done only when it wrote marks, and is re-read weekly; a sheet
+    // that wrote nothing is retried. Older connections only have the legacy
+    // id list, which recorded attempts rather than results, so those sheets
+    // are re-read once (the upserts are idempotent).
+    const now = new Date();
+    const outcomes = state.historicImportVersion === HISTORIC_IMPORT_VERSION ? readOutcomes(state.historicImportOutcomes) : {};
+    const pendingDefinitions = importCycleKey
+      ? approvedDefinitions.filter((definition) => cycleKeysForDefinition(definition).includes(importCycleKey!))
+      : definitionsToImport(approvedDefinitions, outcomes, now, manualImport);
     if (!pendingDefinitions.length) {
       return manualImport
         ? manualResult({ assessmentImport: "complete", assessmentImportRemaining: "0" })
         : NextResponse.json({ imported: 0, complete: true });
     }
     try {
-      const definitionsToImport = manualImport ? pendingDefinitions : pendingDefinitions.slice(0, 1);
+      const batch = manualImport ? pendingDefinitions : pendingDefinitions.slice(0, 1);
       let imported = 0;
       let reviewedMarks = 0;
       let targets = 0;
@@ -466,9 +517,10 @@ export async function POST(req: Request) {
       let unmappedCohorts = 0;
       let unapprovedCycles = 0;
       let missingOwners = 0;
-      let lastLabel = definitionsToImport[0].label;
-      for (let offset = 0; offset < definitionsToImport.length; offset += MANUAL_IMPORT_CONCURRENCY) {
-        const group = definitionsToImport.slice(offset, offset + MANUAL_IMPORT_CONCURRENCY);
+      let lastLabel = batch[0].label;
+      const nextOutcomes = { ...outcomes };
+      for (let offset = 0; offset < batch.length; offset += MANUAL_IMPORT_CONCURRENCY) {
+        const group = batch.slice(offset, offset + MANUAL_IMPORT_CONCURRENCY);
         const results = await Promise.all(group.map((definition) => importReviewedHistoricDefinition({ db, integration, config, state, approvedCycleKeys, definition })));
         for (let index = 0; index < results.length; index++) {
           const result = results[index];
@@ -482,15 +534,26 @@ export async function POST(req: Request) {
           unapprovedCycles += result.unapprovedCycles;
           missingOwners += result.missingOwners;
           lastLabel = group[index].label;
+          nextOutcomes[group[index].id] = {
+            at: new Date().toISOString(),
+            imported: result.imported,
+            reviewedMarks: result.reviewedMarks,
+            unlinkedStudents: result.unlinkedStudents,
+            unmappedCohorts: result.unmappedCohorts,
+            missingOwners: result.missingOwners,
+          };
         }
-        if (offset + MANUAL_IMPORT_CONCURRENCY < definitionsToImport.length) await pauseForArbor();
+        if (offset + MANUAL_IMPORT_CONCURRENCY < batch.length) await pauseForArbor();
       }
-      const importedDefinitionIds = [...new Set([...completedIds, ...definitionsToImport.map((definition) => definition.id)])];
-      const remaining = Math.max(0, approvedDefinitions.length - importedDefinitionIds.length);
-      await db.sharedIntegration.update({ where: { id: integration.id }, data: { config: { ...config, assessmentSync: { ...state, historicImportVersion: HISTORIC_IMPORT_VERSION, historicImportCursor: importedDefinitionIds.length % approvedDefinitions.length, historicImportedDefinitionIds: importedDefinitionIds, importedMarks: (typeof state.importedMarks === "number" ? state.importedMarks : 0) + imported, lastInspected: { label: lastLabel, reviewedMarks, imported, targets, progressMarks, qualificationMarks, unlinkedStudents, unmappedCohorts, unapprovedCycles, missingOwners, at: new Date().toISOString() } } } } });
+      // Drop outcomes for sheets that are no longer approved so the record stays bounded.
+      const approvedIds = new Set(approvedDefinitions.map((definition) => definition.id));
+      for (const id of Object.keys(nextOutcomes)) if (!approvedIds.has(id)) delete nextOutcomes[id];
+      const doneIds = approvedDefinitions.filter((definition) => isDefinitionCurrent(nextOutcomes[definition.id], new Date())).map((definition) => definition.id);
+      const remaining = Math.max(0, approvedDefinitions.length - doneIds.length);
+      await db.sharedIntegration.update({ where: { id: integration.id }, data: { config: { ...config, assessmentSync: { ...state, historicImportVersion: HISTORIC_IMPORT_VERSION, historicImportCursor: doneIds.length % approvedDefinitions.length, historicImportedDefinitionIds: doneIds, historicImportOutcomes: nextOutcomes, importedMarks: (typeof state.importedMarks === "number" ? state.importedMarks : 0) + imported, lastInspected: { label: lastLabel, reviewedMarks, imported, targets, progressMarks, qualificationMarks, unlinkedStudents, unmappedCohorts, unapprovedCycles, missingOwners, at: new Date().toISOString() } } } } });
       return manualImport
-        ? manualResult({ assessmentImport: "success", assessmentImported: String(imported), assessmentImportSheets: String(definitionsToImport.length), assessmentImportRemaining: String(remaining) })
-        : NextResponse.json({ imported, reviewedMarks, targets, definitions: definitionsToImport.map((definition) => definition.label), remaining });
+        ? manualResult({ assessmentImport: "success", assessmentImported: String(imported), assessmentImportSheets: String(batch.length), assessmentImportRemaining: String(remaining), ...(importCycleKey ? { assessmentImportCycle: importCycleKey } : {}) })
+        : NextResponse.json({ imported, reviewedMarks, targets, definitions: batch.map((definition) => definition.label), remaining });
     } catch (error) {
       const message = error instanceof Error ? error.message.slice(0, 300) : "Reviewed assessment import failed.";
       await db.sharedIntegration.update({ where: { id: integration.id }, data: { lastSyncStatus: "PARTIAL", lastSyncError: message } });
