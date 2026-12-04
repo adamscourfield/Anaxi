@@ -23,3 +23,10 @@ it("uses the configured public worker origin for a protected Vercel deployment t
   expect(fetch.mock.calls[0][0].origin).toBe("https://www.anaxi.io");
   expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer fixture");
 });
+
+it("lets the scheduled assessment import reach its own cron-secret check", () => {
+  expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: "/api/god/integrations/arbor/sync/assessments" })).toBe(false);
+  // Every other assessment action in God Mode still requires a signed-in session.
+  expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: "/api/god/integrations/arbor/assessments/approval" })).toBe(true);
+  expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: "/api/god/integrations/arbor/scan" })).toBe(true);
+});

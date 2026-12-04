@@ -7,6 +7,7 @@ import { assertCsrfFromForm } from "@/lib/csrf";
 import { decryptCredentials } from "@/lib/integrationSecrets";
 import { ArborClient } from "@/lib/integrations/arbor/client";
 import { arborAssessmentFamily, arborAssessmentLabel, arborHistoricYearGroup, mapArborAssessment, mapArborAssessmentForYearGroup } from "@/lib/integrations/arbor/assessmentPolicy";
+import { toCatalogueDefinitions } from "@/lib/integrations/arbor/assessmentCatalogue";
 import type { ArborCredentials } from "@/lib/integrations/arbor/types";
 import { prisma } from "@/lib/prisma";
 
@@ -20,6 +21,7 @@ type AssessmentSyncState = {
   historicBatchDefinitionOffset?: number;
   historicComplete?: boolean;
   historicDiscoveryVersion?: number;
+  catalogueRefreshedAt?: string;
 };
 
 // v23 reads each batch target's `allStudents` roster and prioritises the
@@ -82,7 +84,8 @@ export const POST = withApi(async function POST(req: Request) {
     // Rebuild against real Arbor mark-sheet targets without clearing the
     // visible review list. A manual recheck is read-only and must never make
     // Autumn/Year 11 cycles disappear while later pages are still loading.
-    const state: AssessmentSyncState = savedState.historicComplete || savedState.historicDiscoveryVersion !== HISTORIC_DISCOVERY_VERSION
+    const startingNewPass = Boolean(savedState.historicComplete) || savedState.historicDiscoveryVersion !== HISTORIC_DISCOVERY_VERSION;
+    const state: AssessmentSyncState = startingNewPass
       ? {
         ...savedState,
         // Do not use the previous visible result as discovery input. It may
@@ -102,11 +105,22 @@ export const POST = withApi(async function POST(req: Request) {
     let definitions = Array.isArray(state.definitions)
       ? state.definitions.filter((item): item is PreparedDefinition => typeof item?.id === "string" && typeof item?.label === "string" && Boolean(arborAssessmentFamily(item.label)))
       : [];
-    if (!definitions.length) {
-      definitions = (await client.listAllAssessmentDefinitions())
-        .map((definition) => ({ id: definition.id, label: arborAssessmentLabel(definition) }))
-        .filter((definition): definition is PreparedDefinition => Boolean(arborAssessmentFamily(definition.label)))
-        .sort((a, b) => historicDefinitionPriority(a) - historicDefinitionPriority(b) || a.label.localeCompare(b.label));
+    // Re-read Arbor's catalogue at the start of every pass. Previously the
+    // first saved catalogue was reused for ever, so assessments created in
+    // Arbor after it was prepared (for example this term's mocks) were never
+    // discovered or offered for review.
+    let catalogueRefreshedAt = state.catalogueRefreshedAt;
+    if (startingNewPass || !definitions.length) {
+      try {
+        const fresh = toCatalogueDefinitions(await client.listAllAssessmentDefinitions());
+        if (fresh.length || !definitions.length) {
+          definitions = fresh;
+          catalogueRefreshedAt = new Date().toISOString();
+        }
+      } catch (error) {
+        // Keep discovering against the saved catalogue rather than stalling.
+        if (!definitions.length) throw error;
+      }
     }
     // Existing connections may already have an alphabetically prepared queue.
     // Reorder that queue as well so the next safe request reaches the agreed
@@ -188,6 +202,7 @@ export const POST = withApi(async function POST(req: Request) {
       historicBatchDefinitionOffset: nextDefinitionOffset,
       historicComplete,
       historicDiscoveryVersion: HISTORIC_DISCOVERY_VERSION,
+      catalogueRefreshedAt,
       pendingHistoricalDefinitions: historicComplete ? undefined : [...combined.values()],
     };
     await db.sharedIntegration.update({ where: { id: integration.id }, data: { config: { ...config, assessmentSync: nextState } } });
