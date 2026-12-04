@@ -37,6 +37,9 @@ export const HEALTH_FEED_ENTITY: Partial<Record<HealthFeed, "STUDENTS" | "STAFF"
   behaviour: "BEHAVIOUR",
 };
 
+/** Pupils tried for the photo check, since some have no photo in Arbor. */
+const PHOTO_SAMPLE_SIZE = 3;
+
 /** Daily feeds should have succeeded within this window. Allows for a late scheduled run. */
 export const STALE_AFTER_HOURS = 36;
 /** A run still marked RUNNING after this long was cut off (usually a function timeout). */
@@ -94,10 +97,10 @@ export async function runArborHealthScan(client: ProbeClient, savedCatalogue: Ar
     return { at: now().toISOString(), probes, catalogue: { total: 0, added: [], removed: [], error: "Skipped: the connection check failed." } };
   }
 
-  let sampleStudentId: string | null = null;
+  let sampleStudentIds: string[] = [];
   probes.push(await probe("students", async () => {
-    const students = await client.listStudents(1, 0);
-    sampleStudentId = students[0]?.id ?? null;
+    const students = await client.listStudents(PHOTO_SAMPLE_SIZE, 0);
+    sampleStudentIds = students.map((student) => student.id);
     return students.length ? "Student records readable." : "Readable, but Arbor returned no students.";
   }));
   probes.push(await probe("staff", async () => {
@@ -122,9 +125,18 @@ export async function runArborHealthScan(client: ProbeClient, savedCatalogue: Ar
     return marks ? "Assessment marks readable." : "Readable, but Arbor returned no assessment marks.";
   }));
   probes.push(await probe("photos", async () => {
-    if (!sampleStudentId) throw new Error("No student was available to test photo access.");
-    await client.verifyStudentPhotoAccess(sampleStudentId);
-    return "Photo access granted.";
+    if (!sampleStudentIds.length) throw new Error("No student was available to test photo access.");
+    // A pupil with no photo returns 404, which the photo importer treats as
+    // normal. Only a non-404 refusal means access is blocked.
+    for (const studentId of sampleStudentIds) {
+      try {
+        await client.verifyStudentPhotoAccess(studentId);
+        return "Photo access granted.";
+      } catch (error) {
+        if (!/HTTP 404\b/.test(error instanceof Error ? error.message : String(error))) throw error;
+      }
+    }
+    return `Not blocked, but none of the ${sampleStudentIds.length} sampled pupils has a photo, so access could not be confirmed.`;
   }));
   probes.push(await probe("leave", async () => {
     const access = await client.inspectStaffAbsenceAccess();

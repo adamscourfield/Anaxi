@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   update: vi.fn(),
   audit: vi.fn(),
+  raw: vi.fn(),
   scan: vi.fn(),
 }));
 vi.mock("@/lib/admin", () => ({ requireSuperAdminUser: mocks.admin }));
@@ -17,6 +18,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     sharedIntegration: { findFirst: mocks.findFirst, update: mocks.update },
     auditLog: { create: mocks.audit },
+    $executeRaw: mocks.raw,
   },
 }));
 
@@ -44,13 +46,17 @@ beforeEach(() => {
   });
 });
 
-it("scans the selected connection, keeps existing config, and returns to the health panel", async () => {
+it("scans the selected connection, writes only its own result, and returns to the health panel", async () => {
   const response = await (POST as (req: Request) => Promise<Response>)(request());
   expect(mocks.findFirst.mock.calls[0][0].where).toEqual({ provider: "ARBOR", id: "conn-1" });
   expect(mocks.scan.mock.calls[0][1]).toEqual([{ id: "a1", label: "P8 GCSE English Autumn" }]);
-  const saved = mocks.update.mock.calls[0][0].data.config;
-  expect(saved.assessmentSync.historicComplete).toBe(true);
-  expect(saved.lastHealthScan.catalogue.added).toHaveLength(1);
+  // Only the lastHealthScan key is written, so concurrent worker progress survives.
+  expect(mocks.update).not.toHaveBeenCalled();
+  const [sql, payload, id] = mocks.raw.mock.calls[0];
+  expect(sql.join("?")).toContain("jsonb_set");
+  expect(sql.join("?")).toContain("{lastHealthScan}");
+  expect(JSON.parse(payload).catalogue.added).toHaveLength(1);
+  expect(id).toBe("conn-1");
   expect(mocks.audit.mock.calls[0][0].data.afterJson).toEqual({ failed: ["behaviour"], newAssessments: 1 });
   expect(response.status).toBe(303);
   const location = new URL(response.headers.get("location")!);

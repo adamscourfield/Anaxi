@@ -97,6 +97,31 @@ describe("runArborHealthScan", () => {
     expect(result.probes.find((probe) => probe.feed === "leave")?.ok).toBe(true);
   });
 
+  it("does not report photos as blocked because a sampled pupil has no photo", async () => {
+    const client = healthyClient();
+    client.listStudents.mockResolvedValue([{ id: "no-photo" }, { id: "has-photo" }]);
+    client.verifyStudentPhotoAccess.mockImplementation(async (id: string) => {
+      if (id === "no-photo") throw new Error("Arbor photo endpoint returned HTTP 404.");
+    });
+    const photos = (await runArborHealthScan(client, [], () => now)).probes.find((probe) => probe.feed === "photos");
+    expect(photos).toMatchObject({ ok: true, detail: "Photo access granted." });
+  });
+
+  it("reports photo access as unconfirmed, not blocked, when no sampled pupil has a photo", async () => {
+    const client = healthyClient();
+    client.verifyStudentPhotoAccess.mockRejectedValue(new Error("Arbor photo endpoint returned HTTP 404."));
+    const photos = (await runArborHealthScan(client, [], () => now)).probes.find((probe) => probe.feed === "photos");
+    expect(photos?.ok).toBe(true);
+    expect(photos?.detail).toMatch(/could not be confirmed/);
+  });
+
+  it("still reports a refused photo request as blocked", async () => {
+    const client = healthyClient();
+    client.verifyStudentPhotoAccess.mockRejectedValue(new Error("Arbor photo endpoint returned HTTP 403."));
+    const photos = (await runArborHealthScan(client, [], () => now)).probes.find((probe) => probe.feed === "photos");
+    expect(photos?.ok).toBe(false);
+  });
+
   it("stops after a failed connection rather than repeating the same failure", async () => {
     const client = healthyClient();
     client.verifyConnection.mockRejectedValue(new Error("401 Unauthorized"));

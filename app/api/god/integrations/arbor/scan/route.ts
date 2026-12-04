@@ -51,11 +51,13 @@ export const POST = withApi(async function POST(req: Request) {
   const result = await runArborHealthScan(client, savedCatalogue);
   const failed = result.probes.filter((probe) => !probe.ok).map((probe) => probe.feed);
 
-  await db.sharedIntegration.update({
-    where: { id: integration.id },
-    // Keep the list bounded so a large new term cannot bloat the config row.
-    data: { config: { ...config, lastHealthScan: { ...result, catalogue: { ...result.catalogue, added: result.catalogue.added.slice(0, 200), removed: result.catalogue.removed.slice(0, 200) } } } },
-  });
+  // Write only the lastHealthScan key, atomically. The probes take several
+  // seconds, and scheduled workers (assessment import, attendance, discovery)
+  // save their own progress in this same config meanwhile. Writing back the
+  // whole config read before the scan would roll their progress back.
+  // The added/removed lists are bounded so a large new term cannot bloat the row.
+  const stored = { ...result, catalogue: { ...result.catalogue, added: result.catalogue.added.slice(0, 200), removed: result.catalogue.removed.slice(0, 200) } };
+  await prisma.$executeRaw`UPDATE "SharedIntegration" SET "config" = jsonb_set(COALESCE("config", '{}'::jsonb), '{lastHealthScan}', ${JSON.stringify(stored)}::jsonb, true) WHERE "id" = ${integration.id}`;
   await db.auditLog.create({
     data: {
       tenantId: PLATFORM_TENANT_ID,
