@@ -5,7 +5,6 @@ import { buildLeaderSummary, buildStudentSummary } from "@/modules/home/leaderSu
 import type { hydrateLeadershipHomeData } from "@/modules/home/hydration";
 import type { fetchLeaderWork } from "@/modules/home/leaderWork";
 import { InsightWindowSelector } from "./InsightWindowSelector";
-import { TeachingNowCard } from "./TeachingNowCard";
 import { IconUsersTwo, IconChartBar, IconClipboard, IconUmbrella, IconPhone, IconCalendar } from "./home-chrome";
 import styles from "./LeaderBriefing.module.css";
 
@@ -15,13 +14,11 @@ type Props = {
   windowDays: number;
   features: { analysis: boolean; students: boolean; assessments: boolean; leave: boolean; onCall: boolean; observations: boolean };
   reasons: Record<string, string>;
-  /** Live Arbor lessons card; it hides itself when the school has no Arbor connection. */
-  teachingNow?: boolean;
 };
 const initials = (name: string) => name.trim().split(/\s+/).slice(0,2).map(part => part[0]).join("");
 const date = (value: Date | string | null) => value ? new Date(value).toLocaleDateString("en-GB", { day:"numeric", month:"short", timeZone:"Europe/London" }) : "not available";
 
-export function LeaderBriefing({data,work,windowDays,features,reasons,teachingNow}: Props) {
+export function LeaderBriefing({data,work,windowDays,features,reasons}: Props) {
   const attendanceStale = data.attendanceHeadline.asOf
     && londonToday().getTime() - new Date(data.attendanceHeadline.asOf).getTime() > 3 * 86400000;
   // A dash, not a phrase: "Missing history" ×3 at stat size wrapped and shouted. The sentence under the row explains why.
@@ -53,24 +50,41 @@ export function LeaderBriefing({data,work,windowDays,features,reasons,teachingNo
     focus: cpd, strength,
   });
   const hasCelebration = Boolean(strength || improvingTeachers.length);
-  // Today's work sits beside the live lessons when there are any; otherwise it heads the side column.
-  const todayWork = <>
-      <section className={styles.work} aria-label="Today's work">
-        <div className={styles.panel}><div className={styles.head}><div><span className={styles.eyebrow}>Today</span><h2>Today’s work</h2></div><span className={styles.icon}><IconCalendar/></span></div>
-          {features.onCall && <Link className={`${styles.workRow} ${data.liveOnCallBanner.count > 0 ? styles.liveRow : ""}`} href="/on-call"><span className={styles.icon}><IconPhone/></span><span>Live on-call{data.liveOnCallBanner.latest && data.liveOnCallBanner.count > 0 ? <small>{data.liveOnCallBanner.latest.requesterName}{data.liveOnCallBanner.latest.location ? " · "+data.liveOnCallBanner.latest.location : ""}</small> : null}</span><strong>{data.liveOnCallBanner.count}</strong><span className={styles.arrow}>→</span></Link>}
-          {features.leave && <><Link className={styles.workRow} href="/leave#pending-requests"><span className={styles.icon}><IconUmbrella/></span><span>Leave approvals</span><strong>{data.pendingLeaveCount}</strong><span className={styles.arrow}>→</span></Link>{data.pendingLeaveDetails.slice(0,2).map(l=><Link key={l.id} className={styles.row} href={`/leave/${l.id}`}><div><h3>{l.requesterName}</h3><small>{l.reasonLabel} · {date(l.startDate)}–{date(l.endDate)}</small></div><span className={styles.arrow}>→</span></Link>)}</>}
-          {work && <><Link className={styles.workRow} href="/my-actions"><span className={styles.icon}><IconClipboard/></span><span>Your actions</span><strong>{work.actionCount??"—"}</strong><span className={styles.arrow}>→</span></Link>{work.actions===null?<p className={styles.empty}>Actions unavailable</p>:work.actions.slice(0,3).map(a=><Link className={styles.row} key={a.id} href="/my-actions"><div><h3>{a.description}</h3><small className={a.dueDate && isPastDue(a.dueDate) ? styles.late : undefined}>{a.dueDate?formatDue(a.dueDate):"No due date"}{a.status==="BLOCKED"?" · Blocked":""}</small></div><span className={styles.arrow}>→</span></Link>)}
-          <Link className={styles.workRow} href="/meetings"><span className={styles.icon}><IconCalendar/></span><span>Your meetings today</span><strong>{work.meetings?.length??"—"}</strong><span className={styles.arrow}>→</span></Link>{work.meetings===null?<p className={styles.empty}>Meetings unavailable</p>:work.meetings.slice(0,3).map(m=><Link key={m.id} href={`/meetings/${m.id}`} className={styles.row}><div><h3>{m.title}</h3><small>{m.startDateTime.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"})}{m.location?` · ${m.location}`:""}</small></div><span className={styles.arrow}>→</span></Link>)}</>}
-          {features.students && <Link className={styles.workRow} href={`${students}&view=watchlist`}><span className={styles.icon}><IconUsersTwo/></span><span>Your student watchlist</span><strong>{data.watchlistStudents.length}</strong><span className={styles.arrow}>→</span></Link>}
-          {!work && !features.leave && !features.students && <p className={styles.empty}>No work queues enabled.</p>}
-        </div>
-      </section>
-  </>;
+  // A strip of today's queues heads the page: each tile is a count and the one thing behind it.
+  const time = (d: Date | string) => new Date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+  const nextMeeting = work?.meetings?.find(m => new Date(m.startDateTime).getTime() >= Date.now() - 30 * 60000) ?? work?.meetings?.[0];
+  const firstAction = work?.actions?.[0];
+  const onCallLive = data.liveOnCallBanner.count > 0;
+  const todayTiles = <section className={styles.todayStrip} aria-label="Today">
+    {features.onCall && <Link className={`${styles.todayTile} ${onCallLive ? styles.todayLive : ""}`} href="/on-call">
+      <span className={styles.statTitle}><span className={styles.icon}><IconPhone/></span>Live on-call</span>
+      <strong>{data.liveOnCallBanner.count}</strong>
+      <small>{onCallLive && data.liveOnCallBanner.latest ? `Latest: ${data.liveOnCallBanner.latest.requesterName}${data.liveOnCallBanner.latest.location ? " · " + data.liveOnCallBanner.latest.location : ""}` : "No open requests"}</small>
+    </Link>}
+    {features.leave && <Link className={styles.todayTile} href="/leave#pending-requests">
+      <span className={styles.statTitle}><span className={styles.icon}><IconUmbrella/></span>Leave to approve</span>
+      <strong>{data.pendingLeaveCount}</strong>
+      <small>{data.pendingLeaveDetails[0] ? `${data.pendingLeaveDetails[0].requesterName} · ${date(data.pendingLeaveDetails[0].startDate)}` : "Nothing waiting"}</small>
+    </Link>}
+    {work && <Link className={styles.todayTile} href="/meetings">
+      <span className={styles.statTitle}><span className={styles.icon}><IconCalendar/></span>Meetings today</span>
+      <strong>{work.meetings?.length ?? "—"}</strong>
+      <small>{work.meetings === null ? "Unavailable" : nextMeeting ? `${time(nextMeeting.startDateTime)} · ${nextMeeting.title}` : "None today"}</small>
+    </Link>}
+    {work && <Link className={styles.todayTile} href="/my-actions">
+      <span className={styles.statTitle}><span className={styles.icon}><IconClipboard/></span>Your actions</span>
+      <strong>{work.actionCount ?? "—"}</strong>
+      <small className={firstAction?.dueDate && isPastDue(firstAction.dueDate) ? styles.late : undefined}>{work.actions === null ? "Unavailable" : firstAction ? `${firstAction.dueDate ? formatDue(firstAction.dueDate) : "No due date"} · ${firstAction.description}` : "Nothing open"}</small>
+    </Link>}
+    {features.students && <Link className={styles.todayTile} href={`${students}&view=watchlist`}>
+      <span className={styles.statTitle}><span className={styles.icon}><IconUsersTwo/></span>Your watchlist</span>
+      <strong>{data.watchlistStudents.length}</strong>
+      <small>{data.watchlistStudents.length ? "Students you are following" : "No students followed"}</small>
+    </Link>}
+  </section>;
+  const hasToday = features.onCall || features.leave || Boolean(work) || features.students;
   return <div className={styles.briefing}>
-    {teachingNow && <div className={styles.nowBand}>
-      <TeachingNowCard />
-      {todayWork}
-    </div>}
+    {hasToday && todayTiles}
     {features.analysis && <section className={styles.summary} aria-labelledby="weekly-briefing">
       <div className={styles.head}><div><span className={styles.eyebrow}>Leadership briefing</span><h2 id="weekly-briefing">This week, at a glance</h2></div>
         <div className={styles.period}><span>Teaching evidence</span><InsightWindowSelector windowDays={windowDays} options={[7,21,28]}/></div>
@@ -128,7 +142,6 @@ export function LeaderBriefing({data,work,windowDays,features,reasons,teachingNo
         {!features.analysis && <p className={styles.empty}>Insights not enabled.</p>}
       </section>
       <div className={styles.sideStack}>
-      {!teachingNow && todayWork}
       {features.analysis && hasCelebration && <section className={`${styles.panel} ${styles.celebration}`} aria-labelledby="celebration-title">
         <div className={styles.head}><div><span className={styles.eyebrow}>Positive movement</span><h2 id="celebration-title">Worth celebrating</h2></div><span className={styles.positiveMark} aria-hidden="true">↗</span></div>
         {strength && <Link className={styles.row} href={`${teaching}&view=cpd`}><div><h3>{strength.label}</h3><p>Improving signals for {strength.teachersImproving} of {strength.teachersCovered} teachers covered.</p><small>School-wide pattern · last {windowDays} days</small></div><span className={styles.arrow}>→</span></Link>}

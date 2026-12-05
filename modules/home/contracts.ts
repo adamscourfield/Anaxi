@@ -13,8 +13,7 @@ export type HomeCardId =
   | "observe.whole-school-focus"
   | "observe.my-observation-profile"
   | "observe.positive-momentum"
-  | "attainment.summary"
-  | "observe.teaching-now";
+  | "attainment.summary";
 
 export type HomeDataSource =
   | "analysis.computeCpdPriorities"
@@ -26,8 +25,7 @@ export type HomeDataSource =
   | "prisma.lOARequest"
   | "prisma.onCallRequest"
   | "prisma.meeting"
-  | "prisma.meetingAction"
-  | "arbor.lessonSchedule";
+  | "prisma.meetingAction";
 
 export type HomeCardContract = {
   id: HomeCardId;
@@ -157,13 +155,5 @@ export const HOME_CARD_CONTRACTS: HomeCardContract[] = [
     dataSource: "analysis.computeCycleSummary",
     refreshHintSeconds: 300,
   },
-  {
-    id: "observe.teaching-now",
-    title: "Teaching now",
-    domain: "instruction",
-    roles: ["ADMIN", "SLT", "SUPER_ADMIN"],
-    requiredFeatures: ["OBSERVATIONS"],
-    dataSource: "arbor.lessonSchedule",
-    refreshHintSeconds: 300,
-  },
+
 ];

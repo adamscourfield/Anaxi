@@ -151,3 +151,15 @@
 @media(prefers-reduced-motion:no-preference) { .nowBand,.lower { animation:arrive 400ms ease-out both; } .lower { animation-delay:80ms; } }
 .nowPanel { display:flex; flex-direction:column; }
 .nowEmpty { flex:1; display:grid; place-content:center; gap:6px; min-height:120px; padding:24px 12px; border-top:1px solid var(--rule); text-align:center; font-size:12px; color:var(--muted); line-height:1.7; }
+
+/* Today strip: today's queues as compact tiles at the top of the page. */
+.todayStrip { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:13px; }
+.todayTile { display:flex; flex-direction:column; gap:6px; min-width:0; padding:14px 16px; background:#fff; border:1px solid var(--rule); border-radius:14px; box-shadow:0 14px 34px -24px #1c1c1e2e; transition:border-color 180ms,box-shadow 180ms; }
+.todayTile:hover { border-color:#d4d4d8; box-shadow:0 18px 38px -24px #1c1c1e40; }
+.todayTile strong { font-size:26px; font-weight:500; letter-spacing:-.035em; line-height:1.1; font-variant-numeric:tabular-nums; color:var(--ink); }
+.todayTile small { font-size:11px; color:#8e8e93; line-height:1.5; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.todayTile small.late { color:#b42318; font-weight:600; }
+.todayLive { border-color:#fecdca; background:#fffbfa; }
+.todayLive strong, .todayLive .icon { color:#b42318; }
+@media(max-width:580px) { .todayStrip { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .todayTile strong { font-size:22px; } }
+@media(prefers-reduced-motion:no-preference) { .todayStrip { animation:arrive 400ms ease-out both; } }

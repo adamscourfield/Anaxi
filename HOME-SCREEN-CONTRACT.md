@@ -21,7 +21,6 @@ Canonical source: `modules/home/contracts.ts`
 3. `observe.whole-school-focus`
 4. `observe.my-observation-profile`
 5. `observe.positive-momentum`
-6. `observe.teaching-now` — live lessons from Arbor, ranked by longest since last observation (ADMIN/SLT, OBSERVATIONS). Client-fetched from `/api/home/teaching-now`; hidden when the school has no Arbor connection.
 
 ### Culture
 6. `culture.cohort-change`
@@ -66,3 +65,9 @@ Extend assembler to hydrate card payloads in parallel:
 - return typed payload for UI sections
 
 This keeps the page layout independent from data orchestration.
+
+## Not on the home page: "Who to observe now"
+
+Removed from the leadership home in December 2026: Anaxi's Arbor connection is not yet permitted to read dated lessons (`Session`), so the card could only show an error. The pieces are kept so it can return once that permission is granted:
+`components/home/TeachingNowCard.tsx`, `modules/home/teachingNow.ts`, `/api/home/teaching-now`, and the read-only probe `/api/god/integrations/arbor/preview/lessons`. To restore it, add an `observe.teaching-now` contract and render `<TeachingNowCard />` at the top of `LeaderBriefing`.
+

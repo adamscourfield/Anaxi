@@ -45,12 +45,3 @@ describe("matchDepartment", () => {
   });
 });
 
-describe("teaching-now card visibility", () => {
-  it("shows for school leaders and super admins viewing a school", async () => {
-    const { assembleHomeCards } = await import("../assembler");
-    for (const role of ["ADMIN", "SLT", "SUPER_ADMIN"] as const) {
-      expect(assembleHomeCards({ role, enabledFeatures: ["OBSERVATIONS"] }).has("observe.teaching-now")).toBe(true);
-    }
-    expect(assembleHomeCards({ role: "TEACHER", enabledFeatures: ["OBSERVATIONS"] }).has("observe.teaching-now")).toBe(false);
-  });
-});
