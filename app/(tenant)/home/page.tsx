@@ -775,6 +775,7 @@ export default async function HomePage({
         getTenantVocab(user.tenantId),
       ]);
       return <LeaderBriefing data={leadershipData} work={work} windowDays={windowDays}
+        teachingNow={homeAssembly.has("observe.teaching-now")}
         features={{analysis:hasAnalysisFeature, students:hasAnalysisFeature && hasStudentAnalysisFeature && enabledFeatures.has("STUDENTS"), assessments:hasAssessmentsFeature, leave:hasLeaveFeature, onCall:hasOnCallFeature, observations:enabledFeatures.has("OBSERVATIONS")}}
         reasons={{attendance:"Attendance has fallen", detentions:vocab.detentions.plural+" have increased", onCalls:vocab.on_calls.plural+" have increased", suspensions:vocab.suspensions.plural+" have increased", internalExclusions:vocab.internal_exclusions.plural+" have increased", lateness:"Lateness has increased"}} />;
 

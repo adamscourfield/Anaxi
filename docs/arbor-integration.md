@@ -199,7 +199,7 @@ sync can be built.
    guess, and on confirming how a teaching group relates to `timetableSlot` (one group
    → many weekly slots is the likely shape, per `timetableSlot` referencing
    `timetablePeriod`, but unconfirmed).
-8. **A "what lesson is on now" resolver, for observations.** `TimetableEntry` already
+8. **A "what lesson is on now" resolver, for observations.** *Now built as a live read, not a sync:* `lib/integrations/arbor/lessonSchedule.ts` reads today's dated `Session` rows (so Week A/B and bell times are Arbor's problem), planning its field list from introspection; `modules/home/teachingNow.ts` caches them for 10 minutes per connection. Confirm the real fields with the read-only probe `GET /api/god/integrations/arbor/preview/lessons?date=YYYY-MM-DD`. The notes below predate that. `TimetableEntry` already
    carries `dayOfWeek`, `period`, `weekPattern`, `startTime` and `endTime` per slot, so
    the raw data to answer "what is this teacher teaching right now" is there once
    synced — and Arbor's own `timetablePeriod` entity (confirmed) is almost certainly

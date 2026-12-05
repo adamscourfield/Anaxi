@@ -21,6 +21,7 @@ Canonical source: `modules/home/contracts.ts`
 3. `observe.whole-school-focus`
 4. `observe.my-observation-profile`
 5. `observe.positive-momentum`
+6. `observe.teaching-now` — live lessons from Arbor, ranked by longest since last observation (ADMIN/SLT, OBSERVATIONS). Client-fetched from `/api/home/teaching-now`; hidden when the school has no Arbor connection.
 
 ### Culture
 6. `culture.cohort-change`
