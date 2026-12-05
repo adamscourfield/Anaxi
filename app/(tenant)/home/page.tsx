@@ -769,21 +769,12 @@ export default async function HomePage({
       const hasAssessmentsFeature = enabledFeatures.has("ASSESSMENTS");
       const hasStudentAnalysisFeature = hasAnalysisFeature && enabledFeatures.has("STUDENTS");
 
-      const showTeachingNow = homeAssembly.has("observe.teaching-now");
-      const [leadershipData, work, vocab, arborLink] = await Promise.all([
+      const [leadershipData, work, vocab] = await Promise.all([
         hydrateLeadershipHomeData({ user, windowDays, hasAnalysisFeature, hasLeaveFeature, hasOnCallFeature, hasAssessmentsFeature, hasStudentAnalysisFeature }),
         fetchLeaderWork(user, enabledFeatures.has("MEETINGS")),
         getTenantVocab(user.tenantId),
-        // The live lessons band only makes sense for schools whose timetable comes from Arbor.
-        showTeachingNow
-          ? (db as any).sharedIntegrationSchool.findFirst({
-              where: { tenantId: user.tenantId, enabled: true, integration: { provider: "ARBOR", status: "CONNECTED" } },
-              select: { id: true },
-            }).catch(() => null)
-          : Promise.resolve(null),
       ]);
       return <LeaderBriefing data={leadershipData} work={work} windowDays={windowDays}
-        teachingNow={Boolean(arborLink)}
         features={{analysis:hasAnalysisFeature, students:hasAnalysisFeature && hasStudentAnalysisFeature && enabledFeatures.has("STUDENTS"), assessments:hasAssessmentsFeature, leave:hasLeaveFeature, onCall:hasOnCallFeature, observations:enabledFeatures.has("OBSERVATIONS")}}
         reasons={{attendance:"Attendance has fallen", detentions:vocab.detentions.plural+" have increased", onCalls:vocab.on_calls.plural+" have increased", suspensions:vocab.suspensions.plural+" have increased", internalExclusions:vocab.internal_exclusions.plural+" have increased", lateness:"Lateness has increased"}} />;
 
