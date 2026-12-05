@@ -45,11 +45,11 @@ describe("planLessonQuery", () => {
   it("uses Arbor's text room fields and the session's own staff, reading only Staff entries", () => {
     const plan = planLessonQuery(baseSchema(arborSession, { TimetableSlot: arborSlot, TimetableSlotStaff: arborSlotStaff, EntityModelBase: t("EntityModelBase", [["id", "ID"], ["displayName", "String"]]) }));
     expect(plan.location).toEqual({ kind: "text", fields: ["locationDisplayName", "locationText"] });
-    expect(plan.staff).toEqual({ kind: "session", field: "staff", fragment: true, via: null });
+    expect(plan.staff).toEqual({ kind: "session", field: "staff", generic: true, via: null });
     const query = buildLessonQuery(plan, "2026-12-07", "2026-12-08", 0, 500);
     expect(query).toContain('Session(page_size: 500, page_num: 0, startDatetime_after: "2026-12-07", startDatetime_before: "2026-12-08")');
     expect(query).toContain("locationDisplayName locationText");
-    expect(query).toContain("staff { ... on Staff { id legalFirstName");
+    expect(query).toContain("staff { id entityType displayName }");
     expect(query).not.toContain("timetabledStaffByDateRange");
   });
 
@@ -77,16 +77,16 @@ describe("planLessonQuery", () => {
 });
 
 describe("parseLessonRows", () => {
-  it("reads rooms from text and keeps only Staff entries from the session", () => {
+  it("reads rooms from text and keeps only Staff entries (by entityType) from the session", () => {
     const plan = planLessonQuery(baseSchema(arborSession));
     const lessons = parseLessonRows([
       {
         id: 7, startDatetime: "2026-12-07 09:05:00", endDatetime: "2026-12-07 10:05:00", sessionName: "10X/Ma1",
         locationDisplayName: "", locationText: "M4",
         academicUnit: { id: "u1", displayName: "10X/Ma1", subject: { displayName: "Mathematics" } },
-        staff: [person("s1", "Ada", "Lovelace"), {}, person("s1", "Ada", "Lovelace")],
+        staff: [{ id: "s1", entityType: "Staff", displayName: "Ada Lovelace" }, { id: "g1", entityType: "Guardian", displayName: "Parent" }, { id: "s1", entityType: "Staff", displayName: "Ada Lovelace" }],
       },
-      { id: 8, startDatetime: "2026-12-07 09:05:00", endDatetime: "2026-12-07 10:05:00", academicUnit: { id: "u2", displayName: "Tutor", subject: null }, staff: [{}] },
+      { id: 8, startDatetime: "2026-12-07 09:05:00", endDatetime: "2026-12-07 10:05:00", academicUnit: { id: "u2", displayName: "Tutor", subject: null }, staff: [{ id: "g2", entityType: "Guardian", displayName: "Parent" }] },
     ], plan);
     expect(lessons).toEqual([{ id: "7", start: "2026-12-07T09:05", end: "2026-12-07T10:05", className: "10X/Ma1", subject: "Mathematics", room: "M4", staff: [{ id: "s1", fullName: "Ada Lovelace" }] }]);
   });

@@ -44,8 +44,12 @@ type LocationPlan =
   | { kind: "text"; fields: string[] }
   | { kind: "object"; field: string; via: string | null; nameField: string };
 type StaffPlan =
-  /** The session's own staff list, which can include non-staff entities, so only Staff rows are read. */
-  | { kind: "session"; field: string; fragment: boolean; via: string | null }
+  /**
+   * The session's own staff list. `generic` means Arbor types it as a base
+   * entity (id, entityType, displayName only), so names come from displayName
+   * and non-Staff entries are dropped by entityType.
+   */
+  | { kind: "session"; field: string; generic: boolean; via: string | null }
   /** Staff allocated to the weekly timetable slot behind the session. */
   | { kind: "slot"; slotField: string; listField: string }
   | { kind: "unit"; unitField: string };
@@ -119,9 +123,9 @@ export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
 
   let staff: StaffPlan | null = null;
   const staffField = firstField(session, STAFF_CANDIDATES);
-  if (staffField?.typeName === "Staff") staff = { kind: "session", field: staffField.name, fragment: false, via: null };
-  else if (staffField?.typeName && field(schema.types[staffField.typeName], "staff")) staff = { kind: "session", field: staffField.name, fragment: false, via: "staff" };
-  else if (staffField?.typeName) staff = { kind: "session", field: staffField.name, fragment: true, via: null };
+  if (staffField?.typeName === "Staff") staff = { kind: "session", field: staffField.name, generic: false, via: null };
+  else if (staffField?.typeName && field(schema.types[staffField.typeName], "staff")) staff = { kind: "session", field: staffField.name, generic: false, via: "staff" };
+  else if (staffField?.typeName) staff = { kind: "session", field: staffField.name, generic: true, via: null };
   if (!staff) {
     const slot = field(session, "timetableSlot");
     const slotType = slot?.typeName ? schema.types[slot.typeName] : null;
@@ -151,7 +155,7 @@ export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
 
 /** The fields requested for each session, one selection per line. */
 export function lessonSelections(plan: LessonQueryPlan): string[] {
-  const person = plan.staff.kind === "session" && plan.staff.fragment ? `... on Staff { ${PERSON_FIELDS} }` : PERSON_FIELDS;
+  const person = plan.staff.kind === "session" && plan.staff.generic ? "id entityType displayName" : PERSON_FIELDS;
   const unitInner = [
     "id displayName",
     plan.unitSubject ? "subject { displayName }" : null,
@@ -237,7 +241,11 @@ export function parseLessonRows(rows: Row[], plan: LessonQueryPlan): ArborLesson
 
     const staffPlan = plan.staff;
     let people: Array<Person | null | undefined> = [];
-    if (staffPlan.kind === "session") people = asList(row[staffPlan.field]).map((entry: Row) => (staffPlan.via ? entry?.[staffPlan.via] : entry));
+    if (staffPlan.kind === "session" && staffPlan.generic) {
+      people = asList(row[staffPlan.field])
+        .filter((entry: Row) => entry?.id && (!entry.entityType || /staff/i.test(String(entry.entityType))))
+        .map((entry: Row) => ({ id: String(entry.id), preferredFirstName: String(entry.displayName ?? "").trim() || null, preferredLastName: null, legalFirstName: null, legalLastName: null }));
+    } else if (staffPlan.kind === "session") people = asList(row[staffPlan.field]).map((entry: Row) => (staffPlan.via ? entry?.[staffPlan.via] : entry));
     else if (staffPlan.kind === "slot") {
       // A slot keeps every allocation it has had; only those still current on the lesson date count.
       people = asList(row[staffPlan.slotField]?.[staffPlan.listField])
@@ -270,19 +278,31 @@ export async function probeLessonFields(credentials: ArborCredentials, date: str
   const steps: Array<[string, string[]]> = [
     ["times", ["id startDatetime endDatetime"]],
     ["names and rooms", ["id sessionName locationDisplayName locationText"]],
-    ["class", ["id academicUnit { id displayName }"]],
-    ["class subject", ["id academicUnit { subject { displayName } }"]],
-    ["session staff", [`id staff { ... on Staff { ${PERSON_FIELDS} } }`]],
-    ["staff names (formatted)", ["id staffDisplayNamesByFormatter"]],
+    ["class", ["id academicUnit { id displayName subject { displayName } }"]],
+    ["session staff", ["id staff { id entityType displayName }"]],
     ["timetable slot staff", [`id timetableSlot { timetableSlotStaff { effectiveDate endDate staff { ${PERSON_FIELDS} } } }`]],
-    ["class timetabled staff", ["id academicUnit { timetabledStaffByDateRange { id } }"]],
-    ["cover arrangements", ["id coverArrangements { displayName }"]],
   ];
   const results = [];
   for (const [step, selections] of steps) {
     try {
       const data = await runArborGraphqlQuery<Record<string, Row[]>>(credentials, sessionQuery(base, selections, date, nextDay(date), 0, 3));
       results.push({ step, ok: true, sample: (data[LESSON_ROOT] ?? []).slice(0, 2) });
+    } catch (error) {
+      results.push({ step, ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  // Other routes to the same data, to tell a missing permission from a bad filter.
+  const extra: Array<[string, string]> = [
+    ["sessions, no date filter", `{ ${LESSON_ROOT}(page_size: 2, page_num: 0) { id startDatetime } }`],
+    ["sessions, datetime filter", `{ ${LESSON_ROOT}(page_size: 2, page_num: 0, startDatetime_after: "${date} 00:00:00", startDatetime_before: "${nextDay(date)} 00:00:00") { id startDatetime } }`],
+    ["sessions via a class", `{ AcademicUnitEnrolment(page_size: 1, page_num: 0) { academicUnit { id displayName nextSession { id startDatetime endDatetime } } } }`],
+    ["weekly timetable slots", `{ TimetableSlot(page_size: 3, page_num: 0) { id displayName dayOfCycle dayOfWeek startTime endTime frequency effectiveDate endDate timetableSlotLocations { effectiveDate endDate location { roomName shortName } } timetableSlotStaff { effectiveDate endDate staff { ${PERSON_FIELDS} } } } }`],
+    ["timetable periods", `{ TimetablePeriod(page_size: 12, page_num: 0) { id displayName dayOfCycle dayOfWeek startTime endTime } }`],
+  ];
+  for (const [step, query] of extra) {
+    try {
+      const data = await runArborGraphqlQuery<Record<string, unknown>>(credentials, query);
+      results.push({ step, ok: true, sample: data });
     } catch (error) {
       results.push({ step, ok: false, error: error instanceof Error ? error.message : String(error) });
     }
