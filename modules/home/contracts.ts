@@ -161,7 +161,7 @@ export const HOME_CARD_CONTRACTS: HomeCardContract[] = [
     id: "observe.teaching-now",
     title: "Teaching now",
     domain: "instruction",
-    roles: ["ADMIN", "SLT"],
+    roles: ["ADMIN", "SLT", "SUPER_ADMIN"],
     requiredFeatures: ["OBSERVATIONS"],
     dataSource: "arbor.lessonSchedule",
     refreshHintSeconds: 300,
