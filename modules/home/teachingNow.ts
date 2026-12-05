@@ -53,7 +53,9 @@ async function lessonsForIntegration(integration: { id: string; credentialsCiphe
   if (!force && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached;
   const credentials = decryptCredentials<ArborCredentials>(integration.credentialsCiphertext);
   const { lessons, plan } = await listArborLessonsOnDate(credentials, date, planCache.get(integration.id));
-  planCache.set(integration.id, plan);
+  // A plan made while Arbor refused some lookups may lack rooms; plan again next time.
+  if (plan.partial) planCache.delete(integration.id);
+  else planCache.set(integration.id, plan);
   const entry = { at: Date.now(), lessons };
   lessonCache.set(key, entry);
   return entry;

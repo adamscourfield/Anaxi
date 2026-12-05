@@ -52,6 +52,8 @@ export type LessonQueryPlan = {
   unitField: string | null;
   location: LocationPlan | null;
   staff: StaffPlan;
+  /** True when Arbor refused a schema lookup while planning, so the plan may be missing optional fields (e.g. rooms). */
+  partial?: boolean;
 };
 
 export const LESSON_ROOT = "Session";
@@ -123,6 +125,7 @@ export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
     unitField: unit ? unit.name : null,
     location,
     staff,
+    partial: Object.keys(schema.errors ?? {}).length > 0,
   };
 }
 

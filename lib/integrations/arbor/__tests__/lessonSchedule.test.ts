@@ -57,6 +57,14 @@ describe("planLessonQuery", () => {
     expect(plan.location).toBeNull();
   });
 
+  it("marks plans made despite refused lookups as partial", () => {
+    const session = t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"], ["location", "Room"]]);
+    expect(planLessonQuery(baseSchema(session)).partial).toBe(false);
+    const plan = planLessonQuery({ ...baseSchema(session, { Room: null }), errors: { Room: "Internal server error" } });
+    expect(plan.partial).toBe(true);
+    expect(plan.location).toBeNull();
+  });
+
   it("refuses an unfiltered or missing Session", () => {
     const session = t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"]]);
     expect(() => planLessonQuery({ ...baseSchema(session), rootArgs: ["page_size"] })).toThrow(/filtered by date/);
