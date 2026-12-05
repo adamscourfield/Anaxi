@@ -32,63 +32,77 @@ describe("arborWallTime", () => {
   });
 });
 
+// Field lists as Goresbrook's Arbor reported them (God Mode probe, Dec 2026).
+const arborSession = t("Session", [
+  ["id", "ID"], ["startDatetime", "DateTime", "SCALAR"], ["endDatetime", "DateTime", "SCALAR"], ["sessionName", "String"],
+  ["locationText", "String"], ["location", "UnionSessionLocation", "UNION"], ["locationDisplayName", "String"],
+  ["academicUnit", "AcademicUnit"], ["timetableSlot", "TimetableSlot"], ["staff", "EntityModelBase", "OBJECT", true],
+]);
+const arborSlot = t("TimetableSlot", [["id", "ID"], ["timetableSlotStaff", "TimetableSlotStaff", "OBJECT", true]]);
+const arborSlotStaff = t("TimetableSlotStaff", [["staff", "Staff"], ["effectiveDate", "Date", "SCALAR"], ["endDate", "Date", "SCALAR"]]);
+
 describe("planLessonQuery", () => {
-  it("uses session staff and room when Arbor exposes them directly", () => {
-    const plan = planLessonQuery(baseSchema(t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"], ["location", "Room"], ["staff", "Staff", "OBJECT", true]])));
-    expect(plan.location).toEqual({ field: "location", via: null, nameField: "roomName" });
-    expect(plan.staff).toEqual({ field: "staff", via: null });
+  it("uses Arbor's text room fields and the session's own staff, reading only Staff entries", () => {
+    const plan = planLessonQuery(baseSchema(arborSession, { TimetableSlot: arborSlot, TimetableSlotStaff: arborSlotStaff, EntityModelBase: t("EntityModelBase", [["id", "ID"], ["displayName", "String"]]) }));
+    expect(plan.location).toEqual({ kind: "text", fields: ["locationDisplayName", "locationText"] });
+    expect(plan.staff).toEqual({ kind: "session", field: "staff", fragment: true, via: null });
     const query = buildLessonQuery(plan, "2026-12-07", "2026-12-08", 0, 500);
     expect(query).toContain('Session(page_size: 500, page_num: 0, startDatetime_after: "2026-12-07", startDatetime_before: "2026-12-08")');
-    expect(query).toContain("location { roomName }");
+    expect(query).toContain("locationDisplayName locationText");
+    expect(query).toContain("staff { ... on Staff { id legalFirstName");
+    expect(query).not.toContain("timetabledStaffByDateRange");
   });
 
-  it("follows join entities for staff and rooms", () => {
-    const plan = planLessonQuery(baseSchema(
-      t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"], ["sessionLocations", "SessionLocation", "OBJECT", true], ["sessionStaff", "SessionStaff", "OBJECT", true]]),
-      { SessionLocation: t("SessionLocation", [["id", "ID"], ["room", "Room"]]), SessionStaff: t("SessionStaff", [["id", "ID"], ["staff", "Staff"]]) },
-    ));
-    expect(plan.location).toEqual({ field: "sessionLocations", via: "room", nameField: "roomName" });
-    expect(plan.staff).toEqual({ field: "sessionStaff", via: "staff" });
+  it("follows the timetable slot's staff when the session has no staff list", () => {
+    const session = t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"], ["timetableSlot", "TimetableSlot"]]);
+    const plan = planLessonQuery(baseSchema(session, { TimetableSlot: arborSlot, TimetableSlotStaff: arborSlotStaff }));
+    expect(plan.staff).toEqual({ kind: "slot", slotField: "timetableSlot", listField: "timetableSlotStaff" });
   });
 
-  it("falls back to the class's timetabled staff", () => {
+  it("falls back to the class's timetabled staff as a last resort", () => {
     const plan = planLessonQuery(baseSchema(t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"]])));
-    expect(plan.staff).toEqual({ unitField: "timetabledStaffByDateRange" });
+    expect(plan.staff).toEqual({ kind: "unit", unitField: "timetabledStaffByDateRange" });
     expect(plan.location).toBeNull();
   });
 
   it("marks plans made despite refused lookups as partial", () => {
-    const session = t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"], ["location", "Room"]]);
-    expect(planLessonQuery(baseSchema(session)).partial).toBe(false);
-    const plan = planLessonQuery({ ...baseSchema(session, { Room: null }), errors: { Room: "Internal server error" } });
-    expect(plan.partial).toBe(true);
-    expect(plan.location).toBeNull();
+    expect(planLessonQuery(baseSchema(arborSession)).partial).toBe(false);
+    expect(planLessonQuery({ ...baseSchema(arborSession), errors: { SessionStaff: "Internal server error" } }).partial).toBe(true);
   });
 
   it("refuses an unfiltered or missing Session", () => {
-    const session = t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"]]);
-    expect(() => planLessonQuery({ ...baseSchema(session), rootArgs: ["page_size"] })).toThrow(/filtered by date/);
+    expect(() => planLessonQuery({ ...baseSchema(arborSession), rootArgs: ["page_size"] })).toThrow(/filtered by date/);
     expect(() => planLessonQuery({ rootArgs: null, types: {} })).toThrow(/does not expose Session/);
   });
 });
 
 describe("parseLessonRows", () => {
-  it("maps rows to lessons with rooms, subjects and unique staff", () => {
-    const plan = planLessonQuery(baseSchema(
-      t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"], ["sessionStaff", "SessionStaff", "OBJECT", true], ["location", "Room"]]),
-      { SessionStaff: t("SessionStaff", [["staff", "Staff"]]) },
-    ));
+  it("reads rooms from text and keeps only Staff entries from the session", () => {
+    const plan = planLessonQuery(baseSchema(arborSession));
     const lessons = parseLessonRows([
       {
-        id: 7,
-        startDatetime: "2026-12-07 09:05:00",
-        endDatetime: "2026-12-07 10:05:00",
+        id: 7, startDatetime: "2026-12-07 09:05:00", endDatetime: "2026-12-07 10:05:00", sessionName: "10X/Ma1",
+        locationDisplayName: "", locationText: "M4",
         academicUnit: { id: "u1", displayName: "10X/Ma1", subject: { displayName: "Mathematics" } },
-        location: { roomName: "M4" },
-        sessionStaff: [{ staff: person("s1", "Ada", "Lovelace") }, { staff: person("s1", "Ada", "Lovelace") }],
+        staff: [person("s1", "Ada", "Lovelace"), {}, person("s1", "Ada", "Lovelace")],
       },
-      { id: 8, startDatetime: "2026-12-07 09:05:00", endDatetime: "2026-12-07 10:05:00", academicUnit: { id: "u2", displayName: "Tutor", subject: null }, sessionStaff: [] },
+      { id: 8, startDatetime: "2026-12-07 09:05:00", endDatetime: "2026-12-07 10:05:00", academicUnit: { id: "u2", displayName: "Tutor", subject: null }, staff: [{}] },
     ], plan);
     expect(lessons).toEqual([{ id: "7", start: "2026-12-07T09:05", end: "2026-12-07T10:05", className: "10X/Ma1", subject: "Mathematics", room: "M4", staff: [{ id: "s1", fullName: "Ada Lovelace" }] }]);
+  });
+
+  it("keeps only slot staff whose allocation covers the lesson date", () => {
+    const session = t("Session", [["id", "ID"], ["startDatetime", "String"], ["endDatetime", "String"], ["academicUnit", "AcademicUnit"], ["timetableSlot", "TimetableSlot"]]);
+    const plan = planLessonQuery(baseSchema(session, { TimetableSlot: arborSlot, TimetableSlotStaff: arborSlotStaff }));
+    const [lesson] = parseLessonRows([{
+      id: 1, startDatetime: "2026-12-07 09:05:00", endDatetime: "2026-12-07 10:05:00",
+      academicUnit: { id: "u", displayName: "9A/En", subject: { displayName: "English" } },
+      timetableSlot: { timetableSlotStaff: [
+        { effectiveDate: "2025-09-01", endDate: "2026-07-20", staff: person("old", "Old", "Teacher") },
+        { effectiveDate: "2026-09-01", endDate: null, staff: person("new", "New", "Teacher") },
+        { effectiveDate: "2027-01-05", endDate: null, staff: person("future", "Future", "Teacher") },
+      ] },
+    }], plan);
+    expect(lesson.staff.map((s) => s.id)).toEqual(["new"]);
   });
 });
