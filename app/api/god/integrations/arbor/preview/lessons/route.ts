@@ -23,7 +23,12 @@ export const GET = withApi(async function GET(req: Request) {
   const credentials = decryptCredentials<ArborCredentials>(integration.credentialsCiphertext);
   const requested = new URL(req.url).searchParams.get("date");
   const date = requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : londonWallClock(new Date()).slice(0, 10);
-  const schema = await inspectArborLessonSchema(credentials);
+  let schema;
+  try {
+    schema = await inspectArborLessonSchema(credentials);
+  } catch (error) {
+    return NextResponse.json({ connection: integration.label, stage: "schema", error: error instanceof Error ? error.message : String(error) });
+  }
   const fields = Object.fromEntries(Object.entries(schema.types).map(([name, type]) => [
     name,
     type ? type.fields.map((f) => `${f.name}: ${f.isList ? `[${f.typeName}]` : f.typeName}`) : "not exposed",
@@ -39,5 +44,5 @@ export const GET = withApi(async function GET(req: Request) {
       sample = { date, total: lessons.length, withRoom: lessons.filter((l) => l.room).length, first: lessons.slice(0, 15) };
     } catch (error) { lessonError = error instanceof Error ? error.message : String(error); }
   }
-  return NextResponse.json({ connection: integration.label, rootArgs: schema.rootArgs, fields, plan, planError, sample, lessonError });
+  return NextResponse.json({ connection: integration.label, rootArgs: schema.rootArgs, schemaErrors: schema.errors ?? {}, fields, plan, planError, sample, lessonError });
 });

@@ -35,6 +35,8 @@ export type IntrospectedType = { name: string; fields: IntrospectedField[] };
 export type LessonSchema = {
   rootArgs: string[] | null;
   types: Record<string, IntrospectedType | null>;
+  /** Lookups Arbor refused, by type name, for the God Mode probe. */
+  errors?: Record<string, string>;
 };
 
 type LocationPlan = { field: string; via: string | null; nameField: string };
@@ -50,6 +52,8 @@ export type LessonQueryPlan = {
   unitField: string | null;
   location: LocationPlan | null;
   staff: StaffPlan;
+  /** True when Arbor refused a schema lookup while planning, so the plan may be missing optional fields (e.g. rooms). */
+  partial?: boolean;
 };
 
 export const LESSON_ROOT = "Session";
@@ -73,7 +77,10 @@ const scalarName = (type: IntrospectedType | null | undefined) =>
 /** Chooses which Session fields to request. Throws with the reason when the schema can't support the card. */
 export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
   const session = schema.types[LESSON_ROOT];
-  if (!session || !schema.rootArgs) throw new Error(`Arbor does not expose ${LESSON_ROOT} to this connection.`);
+  if (!session || !schema.rootArgs) {
+    const reason = schema.errors?.[LESSON_ROOT] ?? schema.errors?.__schema;
+    throw new Error(`Arbor does not expose ${LESSON_ROOT} to this connection${reason ? ` (${reason})` : ""}.`);
+  }
   const args = new Set(schema.rootArgs);
   if (!args.has("startDatetime_after") || !args.has("startDatetime_before")) {
     throw new Error(`Arbor ${LESSON_ROOT} cannot be filtered by date (args: ${schema.rootArgs.join(", ") || "none"}).`);
@@ -118,6 +125,7 @@ export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
     unitField: unit ? unit.name : null,
     location,
     staff,
+    partial: Object.keys(schema.errors ?? {}).length > 0,
   };
 }
 
@@ -214,19 +222,39 @@ function unwrap(ref: TypeRef): { typeName: string | null; kind: string; isList: 
   return { typeName: current?.name ?? null, kind: current?.kind ?? "SCALAR", isList };
 }
 
-/** Reads the parts of Arbor's schema the lesson query depends on. Read-only. */
+const toType = (name: string, raw: { fields: Array<{ name: string; type: TypeRef }> } | null): IntrospectedType | null =>
+  raw ? { name, fields: raw.fields.map((f) => ({ name: f.name, ...unwrap(f.type) })) } : null;
+
+/**
+ * Reads the parts of Arbor's schema the lesson query depends on. Read-only.
+ * Each type is asked for separately: Arbor answers "Internal server error" for
+ * some type lookups, and one failure in a combined request loses every answer.
+ */
 export async function inspectArborLessonSchema(credentials: ArborCredentials): Promise<LessonSchema> {
-  const aliases = LESSON_RELATED_TYPES.map((name, i) => `t${i}: __type(name: ${JSON.stringify(name)}) { ${TYPE_FIELDS} }`).join("\n");
-  const data = await runArborGraphqlQuery<Record<string, any>>(credentials, `{
-    __schema { queryType { fields { name args { name } } } }
-    ${aliases}
-  }`);
-  const root = (data.__schema?.queryType?.fields ?? []).find((f: { name: string }) => f.name === LESSON_ROOT);
+  const errors: Record<string, string> = {};
+  const readType = async (name: string): Promise<IntrospectedType | null> => {
+    try {
+      const data = await runArborGraphqlQuery<{ t: { fields: Array<{ name: string; type: TypeRef }> } | null }>(credentials, `{ t: __type(name: ${JSON.stringify(name)}) { ${TYPE_FIELDS} } }`);
+      return toType(name, data.t);
+    } catch (error) {
+      errors[name] = error instanceof Error ? error.message : String(error);
+      return null;
+    }
+  };
+
+  let rootArgs: string[] | null = null;
+  try {
+    const data = await runArborGraphqlQuery<{ __schema: { queryType: { fields: Array<{ name: string; args: Array<{ name: string }> }> } | null } }>(credentials, `{ __schema { queryType { fields { name args { name } } } } }`);
+    const root = (data.__schema?.queryType?.fields ?? []).find((f) => f.name === LESSON_ROOT);
+    rootArgs = root ? root.args.map((a) => a.name) : null;
+  } catch (error) {
+    errors.__schema = error instanceof Error ? error.message : String(error);
+  }
+
   const types: Record<string, IntrospectedType | null> = {};
-  LESSON_RELATED_TYPES.forEach((name, i) => {
-    const raw = data[`t${i}`];
-    types[name] = raw ? { name, fields: raw.fields.map((f: { name: string; type: TypeRef }) => ({ name: f.name, ...unwrap(f.type) })) } : null;
-  });
+  const read = await Promise.all(LESSON_RELATED_TYPES.map(readType));
+  LESSON_RELATED_TYPES.forEach((name, i) => { types[name] = read[i]; });
+
   // A relation may point at a type outside the guessed list (e.g. "SessionRoom"); fetch those too.
   const session = types[LESSON_ROOT];
   const extra = [...new Set(
@@ -234,14 +262,9 @@ export async function inspectArborLessonSchema(credentials: ArborCredentials): P
       .filter((f) => f.kind === "OBJECT" && f.typeName && !(f.typeName in types) && [...LOCATION_CANDIDATES, ...STAFF_CANDIDATES].includes(f.name))
       .map((f) => f.typeName!),
   )];
-  if (extra.length) {
-    const more = await runArborGraphqlQuery<Record<string, any>>(credentials, `{ ${extra.map((name, i) => `x${i}: __type(name: ${JSON.stringify(name)}) { ${TYPE_FIELDS} }`).join("\n")} }`);
-    extra.forEach((name, i) => {
-      const raw = more[`x${i}`];
-      types[name] = raw ? { name, fields: raw.fields.map((f: { name: string; type: TypeRef }) => ({ name: f.name, ...unwrap(f.type) })) } : null;
-    });
-  }
-  return { rootArgs: root ? root.args.map((a: { name: string }) => a.name) : null, types };
+  const more = await Promise.all(extra.map(readType));
+  extra.forEach((name, i) => { types[name] = more[i]; });
+  return { rootArgs, types, errors };
 }
 
 function nextDay(date: string): string {
