@@ -60,7 +60,7 @@ export function TeachingNowCard() {
   const shown = expanded ? lessons : lessons.slice(0, COLLAPSED);
 
   return (
-    <section className={styles.panel} aria-labelledby="teaching-now-title" aria-busy={!result && !failed}>
+    <section className={`${styles.panel} ${styles.nowPanel}`} aria-labelledby="teaching-now-title" aria-busy={!result && !failed}>
       <div className={styles.head}>
         <div>
           <span className={styles.eyebrow}>Live from Arbor{result?.status === "ok" ? ` · updated ${new Date(result.fetchedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" })}` : ""}</span>
@@ -78,13 +78,13 @@ export function TeachingNowCard() {
         )}
       </div>
 
-      {!result && !failed && <p className={styles.empty}>Reading today’s timetable…</p>}
-      {failed && <p className={styles.empty}>The live timetable could not be loaded. <button type="button" className={styles.inlineButton} onClick={() => load(true)}>Try again</button></p>}
+      {!result && !failed && <p className={styles.nowEmpty}>Reading today’s timetable…</p>}
+      {failed && <p className={styles.nowEmpty}>The live timetable could not be loaded. <button type="button" className={styles.inlineButton} onClick={() => load(true)}>Try again</button></p>}
       {result?.status === "unavailable" && (
-        <p className={styles.empty}>Arbor’s timetable could not be read right now. <button type="button" className={styles.inlineButton} onClick={() => load(true)}>Try again</button></p>
+        <p className={styles.nowEmpty}>Arbor’s timetable could not be read right now. <button type="button" className={styles.inlineButton} onClick={() => load(true)}>Try again</button></p>
       )}
       {result?.status === "ok" && !lessons.length && (
-        <p className={styles.empty}>
+        <p className={styles.nowEmpty}>
           {view === "now"
             ? result.nextStart ? `No lessons are running right now. The next lessons start at ${result.nextStart}.` : "No more lessons today."
             : "No more lessons today."}
