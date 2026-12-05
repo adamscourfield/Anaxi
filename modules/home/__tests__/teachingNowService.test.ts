@@ -26,6 +26,7 @@ beforeEach(() => {
       { id: "1", start: "2026-12-07T09:00", end: "2026-12-07T10:00", className: "10X/Ma1", subject: "Mathematics", room: "M4", staff: [{ id: "s1", fullName: "Ada" }] },
       { id: "2", start: "2026-12-07T09:00", end: "2026-12-07T10:00", className: "8Y/En2", subject: "English", room: null, staff: [{ id: "s2", fullName: "Bea" }] },
       { id: "3", start: "2026-12-07T09:00", end: "2026-12-07T10:00", className: "Y5 Robins", subject: "Primary", room: null, staff: [{ id: "s9", fullName: "Other school" }] },
+      { id: "5", start: "2026-12-07T10:00", end: "2026-12-07T11:00", className: "Y5 Robins", subject: "Primary", room: null, staff: [{ id: "s9", fullName: "Other school" }] },
       { id: "4", start: "2026-12-07T10:20", end: "2026-12-07T11:20", className: "11Z/Sc1", subject: "Science", room: "S2", staff: [{ id: "s2", fullName: "Bea" }] },
     ],
   });

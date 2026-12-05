@@ -124,7 +124,10 @@ export async function getTeachingNow(tenantId: string, instant: Date = new Date(
     );
   };
 
-  const { now, next, nextStart } = splitNowAndNext(entry.lessons, nowWall);
+  // Work out "next" from this school's lessons only: a shared Arbor instance may
+  // run a sister school on different bell times.
+  const ownLessons = entry.lessons.filter((lesson) => lesson.staff.some((staff) => userByStaff.has(staff.id)));
+  const { now, next, nextStart } = splitNowAndNext(ownLessons, nowWall);
   return {
     status: "ok",
     now: rankForObservation(toRows(now)),
