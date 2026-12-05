@@ -107,3 +107,27 @@ export function clearDraft(draftKey: string) {
     // Nothing to clear.
   }
 }
+
+export type ObservationPrefill = { teacherId: string; classCode: string; subject: string };
+
+/**
+ * Matches a timetable subject (e.g. Arbor's "Mathematics") to one of the school's
+ * departments ("Maths"). Exact name first, then containment, then a shared
+ * four-letter stem — and only when exactly one department matches.
+ */
+export function matchDepartment<T extends { id: string; name: string }>(subject: string, departments: T[]): T | null {
+  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  const target = norm(subject);
+  if (!target) return null;
+  const tests: Array<(name: string) => boolean> = [
+    (name) => name === target,
+    (name) => name.length >= 3 && (target.includes(name) || name.includes(target)),
+    (name) => name.length >= 4 && target.length >= 4 && name.slice(0, 4) === target.slice(0, 4),
+  ];
+  for (const test of tests) {
+    const matches = departments.filter((d) => test(norm(d.name)));
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) return null;
+  }
+  return null;
+}

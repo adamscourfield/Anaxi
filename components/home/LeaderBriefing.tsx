@@ -5,6 +5,7 @@ import { buildLeaderSummary, buildStudentSummary } from "@/modules/home/leaderSu
 import type { hydrateLeadershipHomeData } from "@/modules/home/hydration";
 import type { fetchLeaderWork } from "@/modules/home/leaderWork";
 import { InsightWindowSelector } from "./InsightWindowSelector";
+import { TeachingNowCard } from "./TeachingNowCard";
 import { IconUsersTwo, IconChartBar, IconClipboard, IconUmbrella, IconPhone, IconCalendar } from "./home-chrome";
 import styles from "./LeaderBriefing.module.css";
 
@@ -14,11 +15,13 @@ type Props = {
   windowDays: number;
   features: { analysis: boolean; students: boolean; assessments: boolean; leave: boolean; onCall: boolean; observations: boolean };
   reasons: Record<string, string>;
+  /** Live Arbor lessons card; it hides itself when the school has no Arbor connection. */
+  teachingNow?: boolean;
 };
 const initials = (name: string) => name.trim().split(/\s+/).slice(0,2).map(part => part[0]).join("");
 const date = (value: Date | string | null) => value ? new Date(value).toLocaleDateString("en-GB", { day:"numeric", month:"short", timeZone:"Europe/London" }) : "not available";
 
-export function LeaderBriefing({data,work,windowDays,features,reasons}: Props) {
+export function LeaderBriefing({data,work,windowDays,features,reasons,teachingNow}: Props) {
   const attendanceStale = data.attendanceHeadline.asOf
     && londonToday().getTime() - new Date(data.attendanceHeadline.asOf).getTime() > 3 * 86400000;
   // A dash, not a phrase: "Missing history" ×3 at stat size wrapped and shouted. The sentence under the row explains why.
@@ -97,6 +100,7 @@ export function LeaderBriefing({data,work,windowDays,features,reasons}: Props) {
       {/* Left side stacks the briefing cards and "Explore your school", so a long "Today's work" list
           on the right no longer leaves an empty block under two short cards. */}
       <div className={styles.mainColumn}>
+      {teachingNow && <TeachingNowCard />}
       <div className={styles.focusColumn}><section className={styles.panel} aria-labelledby="briefing-attention">
         <div className={styles.head}><div><span className={styles.eyebrow}>Priorities</span><h2 id="briefing-attention">Where to focus</h2></div><span className={styles.sectionIcon}><IconClipboard/></span></div>
         {features.onCall && data.liveOnCallBanner.count > 0 && <Link className={styles.row} href="/on-call"><span className={styles.icon}><IconPhone/></span><div><h3>{data.liveOnCallBanner.count} active on-call request{data.liveOnCallBanner.count===1?"":"s"}</h3><p>{data.liveOnCallBanner.latest ? `${data.liveOnCallBanner.latest.requesterName}${data.liveOnCallBanner.latest.location ? " · "+data.liveOnCallBanner.latest.location : ""}` : "Review the live queue"}</p><small>Live queue · includes acknowledged requests</small></div><span className={styles.arrow}>→</span></Link>}

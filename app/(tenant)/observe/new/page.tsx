@@ -8,7 +8,11 @@ import { getSignalDefinitionsForSchoolType } from "@/modules/observations/getSig
 import { ObservationContextForm } from "../components/ObservationContextForm";
 import { ObservationStageLayout } from "../components/ObservationStageLayout";
 
-export default async function NewObservationPage() {
+export default async function NewObservationPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await getSessionUserOrThrow();
   await requireFeature(user.tenantId, "OBSERVATIONS");
   if (!hasPermission(user.role, "observe:create")) redirect("/observe/history");
@@ -27,6 +31,13 @@ export default async function NewObservationPage() {
     select: { id: true, name: true }
   });
 
+  const params = (await searchParams) ?? {};
+  const param = (key: string) => (typeof params[key] === "string" ? (params[key] as string).trim().slice(0, 120) : "");
+  const prefillTeacherId = param("teacherId");
+  const prefill = prefillTeacherId && (teachers as Array<{ id: string }>).some((t) => t.id === prefillTeacherId)
+    ? { teacherId: prefillTeacherId, classCode: param("classCode"), subject: param("subject") }
+    : null;
+
   const draftKey = `observation-draft:${user.tenantId}:${user.id}`;
   const schoolType = await getTenantSchoolType(user.tenantId);
   const signalDefs = getSignalDefinitionsForSchoolType(schoolType);
@@ -39,6 +50,7 @@ export default async function NewObservationPage() {
         draftKey={draftKey}
         signalKeys={signalDefs.map((s) => s.key)}
         schoolType={schoolType}
+        prefill={prefill}
       />
     </ObservationStageLayout>
   );

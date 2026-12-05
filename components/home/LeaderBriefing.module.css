@@ -125,3 +125,11 @@
 @media(min-width:1181px) { .snapshot:has(> .attendanceEmpty) { grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); } }
 @media(max-width:1180px) { .snapshot > .attendanceEmpty { grid-column:auto; display:flex; } }
 @media(max-width:580px) { .snapshot:has(> .attendanceEmpty) > .stat:last-child:nth-child(4) { grid-column:auto; } }
+
+/* Teaching now card */
+.segmented { display:inline-flex; gap:2px; padding:2px; border:1px solid var(--rule); border-radius:10px; background:#f6f6f7; }
+.segmented button { font-size:12px; font-weight:500; color:var(--muted); padding:5px 10px; border-radius:8px; transition:background 160ms,color 160ms; }
+.segmented button span { margin-left:4px; font-variant-numeric:tabular-nums; color:#8e8e93; }
+.segmented button[aria-selected="true"] { background:#fff; color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.06); }
+.segmented button:disabled { opacity:.5; cursor:default; }
+.inlineButton { font-size:12px; font-weight:600; color:var(--ink); text-decoration:underline; text-underline-offset:2px; }

@@ -13,10 +13,12 @@ import {
   emptyDraft,
   guessYearGroup,
   loadDraft,
+  matchDepartment,
   persistDraft,
   todayInSchoolZone,
   yearGroupOptions,
   type ObservationDraft,
+  type ObservationPrefill,
   type Phase,
 } from "./observationDraft";
 import styles from "./flow.module.css";
@@ -47,12 +49,15 @@ export function ObservationContextForm({
   draftKey,
   signalKeys,
   schoolType,
+  prefill,
 }: {
   teachers: Teacher[];
   departments: Department[];
   draftKey: string;
   signalKeys: string[];
   schoolType: TenantSchoolType;
+  /** From "Who to observe now": the lesson the observer is walking into. */
+  prefill?: ObservationPrefill | null;
 }) {
   const router = useRouter();
   const phases = useMemo(() => phaseOptions(schoolType), [schoolType]);
@@ -66,7 +71,24 @@ export function ObservationContextForm({
 
   // The draft lives in sessionStorage, so read it after mount to keep hydration stable.
   useEffect(() => {
-    const stored = loadDraft(draftKey, signalKeys);
+    let stored = loadDraft(draftKey, signalKeys);
+    if (prefill) {
+      // A live lesson link starts a fresh observation unless the draft is already for this teacher.
+      const base = stored.context.teacherId === prefill.teacherId ? stored : emptyDraft(signalKeys);
+      const dept = matchDepartment(prefill.subject, departments);
+      stored = {
+        ...base,
+        context: {
+          ...base.context,
+          teacherId: prefill.teacherId,
+          classCode: prefill.classCode,
+          department: dept?.id ?? base.context.department,
+          subject: dept?.name ?? base.context.subject,
+          yearGroup: guessYearGroup(prefill.classCode, schoolType) || base.context.yearGroup,
+          observedAt: todayInSchoolZone(),
+        },
+      };
+    }
     let phase = stored.context.phase;
     if (schoolType === "PRIMARY" && phase === "THRESHOLD") phase = "TRANSITION_START";
     if (schoolType === "SECONDARY" && phase === "TRANSITION_START") phase = "THRESHOLD";
@@ -86,7 +108,7 @@ export function ObservationContextForm({
     });
     setYearTouched(Boolean(stored.context.yearGroup));
     setLoaded(true);
-  }, [draftKey, signalKeys, schoolType, departments, years]);
+  }, [draftKey, signalKeys, schoolType, departments, years, prefill]);
 
   const update = (patch: Partial<ObservationDraft["context"]>) =>
     setDraft((d) => ({ ...d, context: { ...d.context, ...patch } }));
