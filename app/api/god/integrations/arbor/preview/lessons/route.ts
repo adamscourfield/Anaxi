@@ -3,7 +3,7 @@ import { arborConnectionWhere } from "@/lib/integrations/arbor/connectionScope";
 import { requireSuperAdminUser } from "@/lib/admin";
 import { withApi } from "@/lib/apiRoute";
 import { decryptCredentials } from "@/lib/integrationSecrets";
-import { inspectArborLessonSchema, listArborLessonsOnDate, londonWallClock, planLessonQuery } from "@/lib/integrations/arbor/lessonSchedule";
+import { inspectArborLessonSchema, listArborLessonsOnDate, londonWallClock, planLessonQuery, probeLessonFields } from "@/lib/integrations/arbor/lessonSchedule";
 import type { ArborCredentials } from "@/lib/integrations/arbor/types";
 import { prisma } from "@/lib/prisma";
 
@@ -44,5 +44,6 @@ export const GET = withApi(async function GET(req: Request) {
       sample = { date, total: lessons.length, withRoom: lessons.filter((l) => l.room).length, first: lessons.slice(0, 15) };
     } catch (error) { lessonError = error instanceof Error ? error.message : String(error); }
   }
-  return NextResponse.json({ connection: integration.label, rootArgs: schema.rootArgs, schemaErrors: schema.errors ?? {}, fields, plan, planError, sample, lessonError });
+  const fieldChecks = await probeLessonFields(credentials, date).catch((error) => [{ step: "all", ok: false, error: String(error) }]);
+  return NextResponse.json({ connection: integration.label, date, fieldChecks, plan, planError, sample, lessonError, schemaErrors: schema.errors ?? {}, rootArgs: schema.rootArgs, fields });
 });

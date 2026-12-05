@@ -39,8 +39,16 @@ export type LessonSchema = {
   errors?: Record<string, string>;
 };
 
-type LocationPlan = { field: string; via: string | null; nameField: string };
-type StaffPlan = { field: string; via: string | null } | { unitField: string };
+type LocationPlan =
+  /** Plain-text room fields on the session itself (Arbor: locationDisplayName, locationText). */
+  | { kind: "text"; fields: string[] }
+  | { kind: "object"; field: string; via: string | null; nameField: string };
+type StaffPlan =
+  /** The session's own staff list, which can include non-staff entities, so only Staff rows are read. */
+  | { kind: "session"; field: string; fragment: boolean; via: string | null }
+  /** Staff allocated to the weekly timetable slot behind the session. */
+  | { kind: "slot"; slotField: string; listField: string }
+  | { kind: "unit"; unitField: string };
 
 export type LessonQueryPlan = {
   root: string;
@@ -50,6 +58,7 @@ export type LessonQueryPlan = {
   endField: string;
   titleField: string | null;
   unitField: string | null;
+  unitSubject: boolean;
   location: LocationPlan | null;
   staff: StaffPlan;
   /** True when Arbor refused a schema lookup while planning, so the plan may be missing optional fields (e.g. rooms). */
@@ -61,6 +70,7 @@ const PERSON_FIELDS = "id legalFirstName legalLastName preferredFirstName prefer
 const START_CANDIDATES = ["startDatetime", "startDateTime"];
 const END_CANDIDATES = ["endDatetime", "endDateTime"];
 const TITLE_CANDIDATES = ["sessionName", "displayName", "title"];
+const LOCATION_TEXT_CANDIDATES = ["locationDisplayName", "locationText"];
 const LOCATION_CANDIDATES = ["location", "room", "locations", "rooms", "sessionLocations"];
 const STAFF_CANDIDATES = ["staff", "sessionStaff", "staffMembers", "teachers", "timetabledStaff"];
 const UNIT_STAFF_CANDIDATES = ["timetabledStaffByDateRange", "staff"];
@@ -71,8 +81,8 @@ export const LESSON_RELATED_TYPES = [LESSON_ROOT, "AcademicUnit", "Room", "Locat
 
 const field = (type: IntrospectedType | null | undefined, name: string) => type?.fields.find((f) => f.name === name) ?? null;
 const firstField = (type: IntrospectedType | null | undefined, names: string[]) => names.map((n) => field(type, n)).find(Boolean) ?? null;
-const scalarName = (type: IntrospectedType | null | undefined) =>
-  NAME_CANDIDATES.find((n) => { const f = field(type, n); return f && f.kind !== "OBJECT"; }) ?? null;
+const isScalar = (f: IntrospectedField | null) => Boolean(f && f.kind !== "OBJECT" && f.kind !== "UNION" && f.kind !== "INTERFACE");
+const scalarName = (type: IntrospectedType | null | undefined) => NAME_CANDIDATES.find((n) => isScalar(field(type, n))) ?? null;
 
 /** Chooses which Session fields to request. Throws with the reason when the schema can't support the card. */
 export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
@@ -93,25 +103,34 @@ export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
   const unitType = unit?.typeName ? schema.types[unit.typeName] : null;
 
   let location: LocationPlan | null = null;
-  const locationField = firstField(session, LOCATION_CANDIDATES);
-  if (locationField?.typeName) {
-    const target = schema.types[locationField.typeName];
+  const textFields = LOCATION_TEXT_CANDIDATES.filter((n) => isScalar(field(session, n)));
+  if (textFields.length) location = { kind: "text", fields: textFields };
+  else {
+    const locationField = firstField(session, LOCATION_CANDIDATES);
+    const target = locationField?.typeName ? schema.types[locationField.typeName] : null;
     const direct = scalarName(target);
-    if (direct) location = { field: locationField.name, via: null, nameField: direct };
-    else {
+    if (locationField && direct) location = { kind: "object", field: locationField.name, via: null, nameField: direct };
+    else if (locationField && target) {
       const room = firstField(target, ["room", "location"]);
       const roomName = room?.typeName ? scalarName(schema.types[room.typeName]) : null;
-      if (room && roomName) location = { field: locationField.name, via: room.name, nameField: roomName };
+      if (room && roomName) location = { kind: "object", field: locationField.name, via: room.name, nameField: roomName };
     }
   }
 
   let staff: StaffPlan | null = null;
   const staffField = firstField(session, STAFF_CANDIDATES);
-  if (staffField?.typeName === "Staff") staff = { field: staffField.name, via: null };
-  else if (staffField?.typeName && field(schema.types[staffField.typeName], "staff")) staff = { field: staffField.name, via: "staff" };
+  if (staffField?.typeName === "Staff") staff = { kind: "session", field: staffField.name, fragment: false, via: null };
+  else if (staffField?.typeName && field(schema.types[staffField.typeName], "staff")) staff = { kind: "session", field: staffField.name, fragment: false, via: "staff" };
+  else if (staffField?.typeName) staff = { kind: "session", field: staffField.name, fragment: true, via: null };
+  if (!staff) {
+    const slot = field(session, "timetableSlot");
+    const slotType = slot?.typeName ? schema.types[slot.typeName] : null;
+    const list = field(slotType, "timetableSlotStaff");
+    if (slot && list?.typeName && field(schema.types[list.typeName], "staff")) staff = { kind: "slot", slotField: slot.name, listField: list.name };
+  }
   if (!staff && unit) {
     const unitStaff = firstField(unitType, UNIT_STAFF_CANDIDATES);
-    if (unitStaff) staff = { unitField: unitStaff.name };
+    if (unitStaff) staff = { kind: "unit", unitField: unitStaff.name };
   }
   if (!staff) throw new Error(`Arbor ${LESSON_ROOT} has no staff relation (fields: ${session.fields.map((f) => f.name).join(", ")}).`);
 
@@ -123,37 +142,53 @@ export function planLessonQuery(schema: LessonSchema): LessonQueryPlan {
     endField: end.name,
     titleField: firstField(session, TITLE_CANDIDATES)?.name ?? null,
     unitField: unit ? unit.name : null,
+    unitSubject: Boolean(field(unitType, "subject")),
     location,
     staff,
     partial: Object.keys(schema.errors ?? {}).length > 0,
   };
 }
 
-export function buildLessonQuery(plan: LessonQueryPlan, date: string, nextDate: string, page: number, pageSize: number): string {
-  const unitStaff = "unitField" in plan.staff ? ` ${plan.staff.unitField} { ${PERSON_FIELDS} }` : "";
-  const parts = [
-    "id",
-    plan.startField,
-    plan.endField,
+/** The fields requested for each session, one selection per line. */
+export function lessonSelections(plan: LessonQueryPlan): string[] {
+  const person = plan.staff.kind === "session" && plan.staff.fragment ? `... on Staff { ${PERSON_FIELDS} }` : PERSON_FIELDS;
+  const unitInner = [
+    "id displayName",
+    plan.unitSubject ? "subject { displayName }" : null,
+    plan.staff.kind === "unit" ? `${plan.staff.unitField} { ${PERSON_FIELDS} }` : null,
+  ].filter(Boolean).join(" ");
+  return [
+    `id ${plan.startField} ${plan.endField}`,
     plan.titleField,
-    plan.unitField ? `${plan.unitField} { id displayName subject { displayName }${unitStaff} }` : null,
     plan.location
-      ? plan.location.via
-        ? `${plan.location.field} { ${plan.location.via} { ${plan.location.nameField} } }`
-        : `${plan.location.field} { ${plan.location.nameField} }`
+      ? plan.location.kind === "text"
+        ? plan.location.fields.join(" ")
+        : plan.location.via
+          ? `${plan.location.field} { ${plan.location.via} { ${plan.location.nameField} } }`
+          : `${plan.location.field} { ${plan.location.nameField} }`
       : null,
-    "field" in plan.staff
+    plan.unitField ? `${plan.unitField} { ${unitInner} }` : null,
+    plan.staff.kind === "session"
       ? plan.staff.via
         ? `${plan.staff.field} { ${plan.staff.via} { ${PERSON_FIELDS} } }`
-        : `${plan.staff.field} { ${PERSON_FIELDS} }`
-      : null,
-  ].filter(Boolean);
+        : `${plan.staff.field} { ${person} }`
+      : plan.staff.kind === "slot"
+        ? `${plan.staff.slotField} { ${plan.staff.listField} { effectiveDate endDate staff { ${PERSON_FIELDS} } } }`
+        : null,
+  ].filter((s): s is string => Boolean(s));
+}
+
+function sessionQuery(plan: Pick<LessonQueryPlan, "root" | "paged" | "dateArgs">, selections: string[], date: string, nextDate: string, page: number, pageSize: number): string {
   const paging = plan.paged ? `page_size: ${pageSize}, page_num: ${page}, ` : "";
   return `{
   ${plan.root}(${paging}${plan.dateArgs.after}: ${JSON.stringify(date)}, ${plan.dateArgs.before}: ${JSON.stringify(nextDate)}) {
-    ${parts.join("\n    ")}
+    ${selections.join("\n    ")}
   }
 }`;
+}
+
+export function buildLessonQuery(plan: LessonQueryPlan, date: string, nextDate: string, page: number, pageSize: number): string {
+  return sessionQuery(plan, lessonSelections(plan), date, nextDate, page, pageSize);
 }
 
 const londonParts = new Intl.DateTimeFormat("en-CA", {
@@ -182,31 +217,77 @@ export function arborWallTime(value: string | null | undefined): string | null {
   return Number.isNaN(instant.getTime()) ? null : londonWallClock(instant);
 }
 
-type Person = { id: string; legalFirstName: string | null; legalLastName: string | null; preferredFirstName: string | null; preferredLastName: string | null };
+type Person = { id?: string; legalFirstName?: string | null; legalLastName?: string | null; preferredFirstName?: string | null; preferredLastName?: string | null };
 type Row = Record<string, any>;
 
 const asList = <T>(value: T | T[] | null | undefined): T[] => (Array.isArray(value) ? value : value ? [value] : []);
+const isPerson = (p: Person | null | undefined): p is Person & { id: string } =>
+  Boolean(p?.id && (p.legalFirstName || p.legalLastName || p.preferredFirstName || p.preferredLastName));
 
 export function parseLessonRows(rows: Row[], plan: LessonQueryPlan): ArborLesson[] {
   return rows.flatMap((row) => {
     const start = arborWallTime(row[plan.startField]);
     const end = arborWallTime(row[plan.endField]);
     if (!row.id || !start || !end) return [];
+    const date = start.slice(0, 10);
     const unit = plan.unitField ? row[plan.unitField] : null;
     const subject = unit ? arborAcademicUnitSubject(unit.subject?.displayName, unit.displayName) : "";
     const title = (plan.titleField ? row[plan.titleField] : null) as string | null;
     const className = unit?.displayName?.trim() || title?.trim() || subject;
-    const people: Person[] = "field" in plan.staff
-      ? asList(row[plan.staff.field]).map((entry: Row) => (plan.staff as { via: string | null }).via ? entry?.[(plan.staff as { via: string }).via] : entry)
-      : asList(unit?.[plan.staff.unitField]);
-    const staff = [...new Map(people.filter((p) => p?.id).map((p) => [p.id, { id: p.id, fullName: arborPersonName(p) }])).values()];
-    const rooms = plan.location
-      ? asList(row[plan.location.field]).map((entry: Row) => (plan.location!.via ? entry?.[plan.location!.via] : entry)?.[plan.location!.nameField])
-      : [];
-    const room = rooms.filter((r): r is string => typeof r === "string" && r.trim() !== "").join(" / ") || null;
+
+    const staffPlan = plan.staff;
+    let people: Array<Person | null | undefined> = [];
+    if (staffPlan.kind === "session") people = asList(row[staffPlan.field]).map((entry: Row) => (staffPlan.via ? entry?.[staffPlan.via] : entry));
+    else if (staffPlan.kind === "slot") {
+      // A slot keeps every allocation it has had; only those still current on the lesson date count.
+      people = asList(row[staffPlan.slotField]?.[staffPlan.listField])
+        .filter((entry: Row) => (!entry?.endDate || String(entry.endDate).slice(0, 10) >= date) && (!entry?.effectiveDate || String(entry.effectiveDate).slice(0, 10) <= date))
+        .map((entry: Row) => entry?.staff);
+    } else people = asList(unit?.[staffPlan.unitField]);
+    const staff = [...new Map(people.filter(isPerson).map((p) => [p.id, { id: p.id, fullName: arborPersonName({
+      legalFirstName: p.legalFirstName ?? null, legalLastName: p.legalLastName ?? null, preferredFirstName: p.preferredFirstName ?? null, preferredLastName: p.preferredLastName ?? null,
+    }) }])).values()];
+
+    let room: string | null = null;
+    const loc = plan.location;
+    if (loc?.kind === "text") room = loc.fields.map((f) => row[f]).find((v): v is string => typeof v === "string" && v.trim() !== "")?.trim() ?? null;
+    else if (loc) {
+      const names = asList(row[loc.field]).map((entry: Row) => (loc.via ? entry?.[loc.via] : entry)?.[loc.nameField]);
+      room = names.filter((r): r is string => typeof r === "string" && r.trim() !== "").join(" / ") || null;
+    }
     if (!className || !staff.length) return [];
     return [{ id: String(row.id), start, end, className, subject: subject || className, room, staff }];
   });
+}
+
+/**
+ * God Mode diagnostics: asks Arbor for a few sessions one field group at a
+ * time, so a field Arbor refuses ("Internal server error") is named rather
+ * than failing the whole lesson query. Read-only.
+ */
+export async function probeLessonFields(credentials: ArborCredentials, date: string): Promise<Array<{ step: string; ok: boolean; error?: string; sample?: unknown }>> {
+  const base = { root: LESSON_ROOT, paged: true, dateArgs: { after: "startDatetime_after", before: "startDatetime_before" } };
+  const steps: Array<[string, string[]]> = [
+    ["times", ["id startDatetime endDatetime"]],
+    ["names and rooms", ["id sessionName locationDisplayName locationText"]],
+    ["class", ["id academicUnit { id displayName }"]],
+    ["class subject", ["id academicUnit { subject { displayName } }"]],
+    ["session staff", [`id staff { ... on Staff { ${PERSON_FIELDS} } }`]],
+    ["staff names (formatted)", ["id staffDisplayNamesByFormatter"]],
+    ["timetable slot staff", [`id timetableSlot { timetableSlotStaff { effectiveDate endDate staff { ${PERSON_FIELDS} } } }`]],
+    ["class timetabled staff", ["id academicUnit { timetabledStaffByDateRange { id } }"]],
+    ["cover arrangements", ["id coverArrangements { displayName }"]],
+  ];
+  const results = [];
+  for (const [step, selections] of steps) {
+    try {
+      const data = await runArborGraphqlQuery<Record<string, Row[]>>(credentials, sessionQuery(base, selections, date, nextDay(date), 0, 3));
+      results.push({ step, ok: true, sample: (data[LESSON_ROOT] ?? []).slice(0, 2) });
+    } catch (error) {
+      results.push({ step, ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return results;
 }
 
 const TYPE_FIELDS = "name fields { name type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } }";
