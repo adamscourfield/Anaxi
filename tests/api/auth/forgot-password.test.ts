@@ -12,7 +12,7 @@ vi.mock("@/lib/email", () => ({
 }));
 vi.mock("@/lib/email/format", () => ({ getAppUrl: () => "https://www.anaxi.io" }));
 
-const { POST } = await import("../route");
+const { POST } = await import("@/app/api/auth/forgot-password/route");
 const post = (body: unknown) => POST(new Request("https://www.anaxi.io/api/auth/forgot-password", { method: "POST", body: JSON.stringify(body) }));
 
 beforeEach(() => vi.clearAllMocks());
