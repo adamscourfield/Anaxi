@@ -367,7 +367,13 @@ export async function sendPasswordResetEmail(options: {
   tenantId?: string | null;
   /** Set when a school admin reset the password, rather than the person asking. */
   resetByAdmin?: { validHours: number };
+  /** The schools whose accounts this one link resets, when there is more than one. */
+  schoolNames?: string[] | null;
 }): Promise<SendEmailResult> {
+  const schools = options.schoolNames?.length ? options.schoolNames : null;
+  const schoolList = schools
+    ? schools.length === 1 ? schools[0] : `${schools.slice(0, -1).join(", ")} and ${schools[schools.length - 1]}`
+    : "";
   const lines = options.resetByAdmin
     ? [
         "A school administrator has reset your Anaxi password. Your old password no longer works.",
@@ -376,6 +382,7 @@ export async function sendPasswordResetEmail(options: {
       ]
     : [
         "You requested a password reset for your Anaxi account.",
+        ...(schools ? [`Your new password will work for all your schools: ${schoolList}.`] : []),
         "This link is valid for 1 hour.",
         "If you did not request this, you can ignore this email.",
       ];
