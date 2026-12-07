@@ -7,7 +7,7 @@ import { checkRateLimit, clientIp } from "@/lib/rateLimit";
 import { forgotPasswordBodySchema } from "@/lib/validation/schemas";
 
 const TOKEN_EXPIRY_HOURS = 1;
-/** Upper bound on accounts sharing one email address that get a reset link. */
+/** Upper bound on schools listed in the email for one address. */
 const MAX_ACCOUNTS = 10;
 
 export async function POST(req: Request) {
@@ -40,24 +40,24 @@ export async function POST(req: Request) {
     take: MAX_ACCOUNTS,
   });
 
+  if (users.length === 0) return genericOk;
+
   // One email address can belong to accounts at several schools (a trust's
-  // staff, or someone who moved school). Each account gets its own link,
-  // named for its school, sent to that same mailbox. Previously more than one
-  // match meant no email at all, so those users could never reset.
-  const multiple = users.length > 1;
-  for (const user of users) {
-    const rawToken = await createPasswordSetToken(user.id, TOKEN_EXPIRY_HOURS);
-    const resetUrl = `${getAppUrl()}/login/reset-password?token=${rawToken}`;
-    const result = await sendPasswordResetEmail({
-      to: user.email,
-      fullName: user.fullName,
-      resetUrl,
-      tenantId: user.tenantId,
-      schoolName: multiple ? user.tenant?.name ?? null : null,
-    });
-    if (result.status !== "sent") {
-      logger.warn("auth.forgotPassword.emailNotSent", { userId: user.id, tenantId: user.tenantId, status: result.status });
-    }
+  // staff, or someone who moved school). They get one email and one link;
+  // /api/auth/reset-password applies the new password to every active
+  // account with this address, so they can sign in to all of them again.
+  const user = users[0];
+  const rawToken = await createPasswordSetToken(user.id, TOKEN_EXPIRY_HOURS);
+  const resetUrl = `${getAppUrl()}/login/reset-password?token=${rawToken}`;
+  const result = await sendPasswordResetEmail({
+    to: user.email,
+    fullName: user.fullName,
+    resetUrl,
+    tenantId: user.tenantId,
+    schoolNames: users.length > 1 ? users.map((u) => u.tenant?.name).filter((n): n is string => Boolean(n)) : null,
+  });
+  if (result.status !== "sent") {
+    logger.warn("auth.forgotPassword.emailNotSent", { userId: user.id, tenantId: user.tenantId, status: result.status });
   }
 
   return genericOk;

@@ -24,17 +24,18 @@ describe("POST /api/auth/forgot-password", () => {
     expect(await res.json()).toEqual({ ok: true });
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ email: "ada@school.org" }) }));
     expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
-    expect(sendPasswordResetEmail).toHaveBeenCalledWith(expect.objectContaining({ resetUrl: "https://www.anaxi.io/login/reset-password?token=tok-u1", schoolName: null }));
+    expect(sendPasswordResetEmail).toHaveBeenCalledWith(expect.objectContaining({ resetUrl: "https://www.anaxi.io/login/reset-password?token=tok-u1", schoolNames: null }));
   });
 
-  it("sends a named link per school when one address has several accounts (previously sent nothing)", async () => {
+  it("sends one link naming every school when one address has several accounts (previously sent nothing)", async () => {
     findMany.mockResolvedValue([
       { id: "u1", fullName: "Ada", email: "ada@trust.org", tenantId: "t1", tenant: { name: "Goresbrook Secondary" } },
       { id: "u2", fullName: "Ada", email: "ada@trust.org", tenantId: "t2", tenant: { name: "Goresbrook Primary" } },
     ]);
     await post({ email: "ada@trust.org" });
-    expect(createPasswordSetToken.mock.calls.map((c) => c[0])).toEqual(["u1", "u2"]);
-    expect(sendPasswordResetEmail.mock.calls.map((c) => (c as unknown as [{ schoolName: string }])[0].schoolName)).toEqual(["Goresbrook Secondary", "Goresbrook Primary"]);
+    expect(createPasswordSetToken.mock.calls.map((c) => c[0])).toEqual(["u1"]);
+    expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+    expect(sendPasswordResetEmail).toHaveBeenCalledWith(expect.objectContaining({ schoolNames: ["Goresbrook Secondary", "Goresbrook Primary"] }));
   });
 
   it("answers the same way for unknown addresses and sends nothing", async () => {

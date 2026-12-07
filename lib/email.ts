@@ -367,10 +367,13 @@ export async function sendPasswordResetEmail(options: {
   tenantId?: string | null;
   /** Set when a school admin reset the password, rather than the person asking. */
   resetByAdmin?: { validHours: number };
-  /** Names the school when the address has accounts at more than one. */
-  schoolName?: string | null;
+  /** The schools whose accounts this one link resets, when there is more than one. */
+  schoolNames?: string[] | null;
 }): Promise<SendEmailResult> {
-  const forSchool = options.schoolName ? ` at ${options.schoolName}` : "";
+  const schools = options.schoolNames?.length ? options.schoolNames : null;
+  const schoolList = schools
+    ? schools.length === 1 ? schools[0] : `${schools.slice(0, -1).join(", ")} and ${schools[schools.length - 1]}`
+    : "";
   const lines = options.resetByAdmin
     ? [
         "A school administrator has reset your Anaxi password. Your old password no longer works.",
@@ -378,15 +381,15 @@ export async function sendPasswordResetEmail(options: {
         `This link is valid for ${options.resetByAdmin.validHours} hours.`,
       ]
     : [
-        `You requested a password reset for your Anaxi account${forSchool}.`,
-        ...(options.schoolName ? ["You have Anaxi accounts at more than one school, so each has its own email and link."] : []),
+        "You requested a password reset for your Anaxi account.",
+        ...(schools ? [`Your new password will work for all your schools: ${schoolList}.`] : []),
         "This link is valid for 1 hour.",
         "If you did not request this, you can ignore this email.",
       ];
   return sendTemplatedEmail({
     to: options.to,
-    subject: options.schoolName ? `Reset your Anaxi password for ${options.schoolName}` : "Reset your Anaxi password",
-    schoolName: options.schoolName ?? "Anaxi",
+    subject: "Reset your Anaxi password",
+    schoolName: "Anaxi",
     tenantId: options.tenantId ?? null,
     template: "password_reset",
     payload: {
