@@ -8,7 +8,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: (fn: (t: typeof tx) => 
 vi.mock("@/lib/apiRoute", () => ({ withApi: (fn: unknown) => fn }));
 vi.mock("bcryptjs", () => ({ default: { hash: async () => "NEW_HASH" } }));
 
-const { POST } = await import("../route");
+const { POST } = await import("@/app/api/auth/reset-password/route");
 const post = (body: unknown) => POST(new Request("https://www.anaxi.io/api/auth/reset-password", { method: "POST", body: JSON.stringify(body) }));
 
 beforeEach(() => {

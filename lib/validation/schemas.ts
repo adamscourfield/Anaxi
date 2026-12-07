@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const emailSchema = z.string().email().transform((v) => v.toLowerCase().trim());
+// Trim before validating: pasted or autocompleted addresses often carry a stray space.
+export const emailSchema = z.string().trim().toLowerCase().email();
 
 /** A person's display name: whitespace collapsed, 1–120 characters. */
 export const fullNameSchema = z
