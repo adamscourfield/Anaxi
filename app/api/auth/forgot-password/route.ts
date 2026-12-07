@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail, createPasswordSetToken } from "@/lib/email";
 import { getAppUrl } from "@/lib/email/format";
@@ -6,6 +7,8 @@ import { checkRateLimit, clientIp } from "@/lib/rateLimit";
 import { forgotPasswordBodySchema } from "@/lib/validation/schemas";
 
 const TOKEN_EXPIRY_HOURS = 1;
+/** Upper bound on accounts sharing one email address that get a reset link. */
+const MAX_ACCOUNTS = 10;
 
 export async function POST(req: Request) {
   const limit = await checkRateLimit(`forgot-password:${clientIp(req)}`, { max: 10, windowMs: 60_000 });
@@ -32,28 +35,30 @@ export async function POST(req: Request) {
       isActive: true,
       ...(parsed.tenantId ? { tenantId: parsed.tenantId } : {}),
     },
-    select: { id: true, fullName: true, email: true, tenantId: true },
+    select: { id: true, fullName: true, email: true, tenantId: true, tenant: { select: { name: true } } },
+    orderBy: { id: "asc" },
+    take: MAX_ACCOUNTS,
   });
 
-  if (users.length === 0) return genericOk;
-  if (users.length > 1) return genericOk;
-
-  const user = users[0];
-
-  await prisma.passwordResetToken.updateMany({
-    where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
-    data: { usedAt: new Date() },
-  });
-
-  const rawToken = await createPasswordSetToken(user.id, TOKEN_EXPIRY_HOURS);
-  const resetUrl = `${getAppUrl()}/login/reset-password?token=${rawToken}`;
-
-  await sendPasswordResetEmail({
-    to: user.email,
-    fullName: user.fullName,
-    resetUrl,
-    tenantId: user.tenantId,
-  });
+  // One email address can belong to accounts at several schools (a trust's
+  // staff, or someone who moved school). Each account gets its own link,
+  // named for its school, sent to that same mailbox. Previously more than one
+  // match meant no email at all, so those users could never reset.
+  const multiple = users.length > 1;
+  for (const user of users) {
+    const rawToken = await createPasswordSetToken(user.id, TOKEN_EXPIRY_HOURS);
+    const resetUrl = `${getAppUrl()}/login/reset-password?token=${rawToken}`;
+    const result = await sendPasswordResetEmail({
+      to: user.email,
+      fullName: user.fullName,
+      resetUrl,
+      tenantId: user.tenantId,
+      schoolName: multiple ? user.tenant?.name ?? null : null,
+    });
+    if (result.status !== "sent") {
+      logger.warn("auth.forgotPassword.emailNotSent", { userId: user.id, tenantId: user.tenantId, status: result.status });
+    }
+  }
 
   return genericOk;
 }
