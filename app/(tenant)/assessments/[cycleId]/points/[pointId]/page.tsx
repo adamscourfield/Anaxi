@@ -26,6 +26,7 @@ import { AttainmentTabPanelSkeleton } from "@/components/assessments/AttainmentT
 import { LockedPointBanner } from "@/components/assessments/LockedPointBanner";
 import { Button } from "@/components/ui/button";
 import type { GradeFormat, PointType, ResultStatus } from "@prisma/client";
+import { displayGrade } from "@/modules/assessments/gradeNormalizer";
 import { aLevelLetterCellClass, gcseNumericCellClass } from "@/lib/assessments/chartColours";
 import {
   aLevelBarClasses,
@@ -1566,9 +1567,9 @@ export default function ResultPointPage() {
                     </thead>
                     <tbody>
                       {modalView.students.sort((a, b) => a.name.localeCompare(b.name)).map(st => {
-                        const allScores = metrics?.subjects.flatMap(sm => sm.students.filter(s => s.studentId === st.studentId && s.score !== null).map(s => s.score!)) || [];
+                        const allScores = metrics?.subjects.filter(sm => sm.gradeFormat === modalView.gradeFormat).flatMap(sm => sm.students.filter(s => s.studentId === st.studentId && s.score !== null).map(s => s.score!)) || [];
                         const avg = allScores.length > 0 ? (allScores.reduce((a,b) => a+b, 0) / allScores.length) : null;
-                        const avgDisplay = avg !== null ? (metrics?.dominantFormat === 'GCSE' ? (avg * 9).toFixed(1) : (avg * 100).toFixed(0) + '%') : 'N/A';
+                        const avgDisplay = avg !== null ? (modalView.gradeFormat === 'GCSE' ? (avg * 9).toFixed(1) : displayGrade(avg, modalView.gradeFormat)) : 'N/A';
                         return (
                           <tr key={st.studentId} className="table-row calm-transition">
                             <td className="px-5 py-3 font-medium">

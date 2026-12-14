@@ -198,7 +198,7 @@ export const GET = withApi(async function GET(req: Request) {
         students: present.map((r) => ({
           studentId: r.studentId,
           name: r.student.fullName,
-          score: null,
+          score: normalizeGrade(r.rawValue, a.gradeFormat),
           rawValue: r.rawValue,
         })),
       };
