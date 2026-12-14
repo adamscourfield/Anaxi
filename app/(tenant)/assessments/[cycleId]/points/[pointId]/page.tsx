@@ -26,6 +26,7 @@ import { AttainmentTabPanelSkeleton } from "@/components/assessments/AttainmentT
 import { LockedPointBanner } from "@/components/assessments/LockedPointBanner";
 import { Button } from "@/components/ui/button";
 import type { GradeFormat, PointType, ResultStatus } from "@prisma/client";
+import { studentsInGradeBucket } from "@/modules/assessments/distributionStudents";
 import { displayGrade } from "@/modules/assessments/gradeNormalizer";
 import { aLevelLetterCellClass, gcseNumericCellClass } from "@/lib/assessments/chartColours";
 import {
@@ -1072,17 +1073,12 @@ export default function ResultPointPage() {
                               distribution={sm.distribution}
                               format={sm.gradeFormat}
                               onGradeClick={(grade) => {
-                                const gNum = Number(grade);
                                 setModalView({
                                   type: "GRADE",
                                   subject: sm.subject,
                                   grade,
                                   gradeFormat: sm.gradeFormat,
-                                  students: sm.students.filter((s) =>
-                                    sm.gradeFormat === "GCSE"
-                                      ? s.score !== null && Math.round(s.score * 9) === gNum
-                                      : s.rawValue.trim().toUpperCase() === grade.trim().toUpperCase(),
-                                  ),
+                                  students: studentsInGradeBucket(sm.students, grade, sm.gradeFormat),
                                 });
                               }}
                             />
