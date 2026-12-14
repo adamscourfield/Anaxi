@@ -1,3 +1,4 @@
+import { summarizeSubjectProgress } from "./subjectProgress";
 import { prisma } from "@/lib/prisma";
 import { PROGRESS8_BENCHMARKS } from "./progress8Benchmarks";
 
@@ -336,6 +337,7 @@ export type Progress8PointSummary = {
     totalStudents: number;
     missingKs2: number;
   };
+  bySubject: Array<{ subject: string; count: number; missingKs2: number; averageGrade: number | null; expectedGrade: number | null; estimatedProgress: number | null }>;
   byYearGroup: Array<{
     yearGroup: string;
     averageP8: number | null;
@@ -354,6 +356,7 @@ export async function getProgress8ForPoint(
   const empty: Progress8PointSummary = {
     applicable: false,
     cohort: { averageP8: null, positiveCount: 0, negativeCount: 0, zeroCount: 0, totalWithP8: 0, totalStudents: 0, missingKs2: 0 },
+    bySubject: [],
     byYearGroup: [],
     ppSummary: { averageP8: null, count: 0 },
     sendSummary: { averageP8: null, count: 0 },
@@ -501,6 +504,10 @@ export async function getProgress8ForPoint(
       totalStudents: details.length,
       missingKs2: details.filter((d) => !d.hasKs2Data).length,
     },
+    bySubject: point.assessments.map((assessment) => ({
+      subject: assessment.subject,
+      ...summarizeSubjectProgress(assessment.results, new Map(details.map((student) => [student.studentId, student.expectedA8]))),
+    })).sort((a, b) => a.subject.localeCompare(b.subject)),
     byYearGroup,
     ppSummary: { averageP8: average(ppValues), count: ppValues.length },
     sendSummary: { averageP8: average(sendValues), count: sendValues.length },

@@ -252,6 +252,7 @@ type P8PointSummary = {
     totalStudents: number;
     missingKs2: number;
   };
+  bySubject: Array<{ subject: string; count: number; missingKs2: number; averageGrade: number | null; expectedGrade: number | null; estimatedProgress: number | null }>;
   byYearGroup: Array<{
     yearGroup: string;
     averageP8: number | null;
@@ -1826,6 +1827,23 @@ function Progress8Tab({
           </table>
         </div>
       )}
+
+      <details className="rounded-sm border border-border bg-surface-container-lowest p-5" open>
+        <summary className="cursor-pointer text-base font-bold text-text">Estimated progress by subject</summary>
+        <p className="my-3 text-sm text-muted">Average GCSE grade minus expected Attainment 8 divided by 10 for the same students. This uses the whole-student benchmark, not subject-specific expectations, and is not an official subject Progress 8 measure. Only recorded grades with KS2 benchmarks are included. Double-award grades use their grade equivalent without double weighting.</p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead><tr className="border-b border-border">
+              <th className="p-3">Subject</th><th className="p-3">Students included</th><th className="p-3">Missing KS2</th><th className="p-3">Average grade</th><th className="p-3">Expected grade equivalent</th><th className="p-3">Estimated progress</th>
+            </tr></thead>
+            <tbody>{(data.bySubject ?? []).map((subject) => <tr key={subject.subject} className="border-b border-border">
+              <td className="p-3 font-medium">{subject.subject}</td><td className="p-3">{subject.count}</td><td className="p-3">{subject.missingKs2}</td>
+              <td className="p-3">{subject.averageGrade?.toFixed(2) ?? "—"}</td><td className="p-3">{subject.expectedGrade?.toFixed(2) ?? "—"}</td>
+              <td className={`p-3 font-semibold ${p8ColorClass(subject.estimatedProgress)}`}>{formatP8(subject.estimatedProgress)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </details>
 
       {/* Student breakdown */}
       <div className="overflow-hidden rounded-sm border border-border bg-surface-container-lowest shadow-none">
