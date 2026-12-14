@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { selectStudentCycle } from "@/modules/assessments/studentCycles";
+import { StudentCycleSelector } from "@/components/students/student-cycle-selector";
 import styles from "./page.module.css";
 import { hasPermission, hasOnCallPermission } from "@/lib/rbac";
 import { StudentOnCallLog } from "@/components/students/student-oncall-log";
@@ -69,17 +71,7 @@ function attendanceBarColor(pct: number | null): string {
   return "bg-scale-limited-bar";
 }
 
-/** Loose match for assessment.yearGroup (e.g. "Y13", "13", "Year 13") vs student.yearGroup */
-function yearGroupMatches(assessmentYearGroup: string, studentYearGroup: string | null | undefined): boolean {
-  if (!studentYearGroup?.trim()) return false;
-  const norm = (s: string) =>
-    s
-      .trim()
-      .toUpperCase()
-      .replace(/^YEAR\s+/, "")
-      .replace(/^Y/, "");
-  return norm(assessmentYearGroup) === norm(studentYearGroup);
-}
+
 
 type AttainmentRow = {
   subject: string;
@@ -263,59 +255,30 @@ export default async function StudentDetailPage({
 
   let activeCycle: { id: string; label: string } | null = null;
   let attainmentBySubject: AttainmentRow[] = [];
+  let availableCycles: { id: string; label: string }[] = [];
 
   if (assessmentsFeature?.enabled) {
-    const activeCycles = await prisma.assessmentCycle.findMany({
-      where: { tenantId: user.tenantId, isActive: true },
-      select: { id: true, label: true },
-      orderBy: { label: "asc" },
+    const cycleResults = await prisma.assessmentResult.findMany({
+      where: { tenantId: user.tenantId, studentId: resolvedParams.id, status: "PRESENT" },
+      select: {
+        rawValue: true,
+        assessment: { select: {
+          gradeFormat: true, maxScore: true,
+          point: { select: { assessedAt: true, cycle: { select: { id: true, label: true } } } },
+        } },
+      },
+      orderBy: [{ assessment: { point: { assessedAt: "desc" } } }, { id: "asc" }],
     });
-
-    if (activeCycles.length > 0) {
-      const cycleIds = activeCycles.map((c) => c.id);
-      const cyclePickRows = await prisma.assessmentResult.findMany({
-        where: {
-          tenantId: user.tenantId,
-          studentId: resolvedParams.id,
-          status: "PRESENT",
-          assessment: { point: { cycleId: { in: cycleIds } } },
-        },
-        select: {
-          rawValue: true,
-          assessment: {
-            select: {
-              gradeFormat: true,
-              maxScore: true,
-              yearGroup: true,
-              point: { select: { cycleId: true } },
-            },
-          },
-        },
-      });
-
-      const countByCycle = new Map<string, number>();
-      const yearGroupMatchCycle = new Set<string>();
-      for (const r of cyclePickRows) {
-        if (!hasRecordedGrade(r.rawValue, r.assessment.gradeFormat, r.assessment.maxScore)) continue;
-        const cid = r.assessment.point.cycleId;
-        countByCycle.set(cid, (countByCycle.get(cid) ?? 0) + 1);
-        if (yearGroupMatches(r.assessment.yearGroup, student.yearGroup)) {
-          yearGroupMatchCycle.add(cid);
-        }
-      }
-
-      const bestCount = Math.max(0, ...activeCycles.map((c) => countByCycle.get(c.id) ?? 0));
-      let chosenCycleId: string;
-      if (bestCount > 0) {
-        const tied = activeCycles.filter((c) => (countByCycle.get(c.id) ?? 0) === bestCount);
-        const withYg = tied.filter((c) => yearGroupMatchCycle.has(c.id));
-        chosenCycleId = (withYg[0] ?? tied[0]).id;
-      } else {
-        chosenCycleId = activeCycles[0].id;
-      }
-
-      activeCycle = activeCycles.find((c) => c.id === chosenCycleId) ?? activeCycles[0];
+    const seenCycles = new Set<string>();
+    for (const result of cycleResults) {
+      if (!hasRecordedGrade(result.rawValue, result.assessment.gradeFormat, result.assessment.maxScore)) continue;
+      const cycle = result.assessment.point.cycle;
+      if (seenCycles.has(cycle.id)) continue;
+      seenCycles.add(cycle.id);
+      availableCycles.push(cycle);
     }
+    const requestedCycle = typeof query.cycleId === "string" ? query.cycleId : null;
+    activeCycle = selectStudentCycle(availableCycles, requestedCycle);
 
     if (activeCycle) {
       const results = await prisma.assessmentResult.findMany({
@@ -676,7 +639,7 @@ export default async function StudentDetailPage({
               <div>
                 <h2 id="attainment-heading" className="text-lg font-semibold tracking-[-0.02em] text-text">Attainment</h2>
                 <p className="mt-1 text-sm leading-relaxed text-muted">
-                  {activeCycle ? `Active cycle: ${activeCycle.label}` : "No active assessment cycle"}
+                  {activeCycle ? `Cycle: ${activeCycle.label}` : "No assessment results"}
                 </p>
               </div>
               <Link href="/assessments" className="shrink-0 text-sm font-semibold text-accent underline underline-offset-2 calm-transition hover:text-accentHover">
@@ -684,14 +647,18 @@ export default async function StudentDetailPage({
               </Link>
             </div>
 
+            {availableCycles.length > 0 && (
+              <StudentCycleSelector cycles={availableCycles} selectedCycleId={activeCycle!.id} />
+            )}
+
             {!activeCycle ? (
-              <BodyText className="text-muted">Set an active cycle under Attainment to see results here.</BodyText>
+              <BodyText className="text-muted">Results will appear here when assessment grades have been recorded.</BodyText>
             ) : attainmentBySubject.length === 0 ? (
               <div className="rounded-xl border border-[color-mix(in_srgb,var(--outline-variant)_14%,transparent)] bg-[var(--surface-container-low)]/35 p-8">
                 <EmptyState
                   mode="embedded"
                   title="No assessment results"
-                  description="This student has no marks recorded in the active cycle yet."
+                  description="This student has no marks recorded in the selected cycle yet."
                 />
               </div>
             ) : (
